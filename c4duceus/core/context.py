@@ -20,6 +20,7 @@ class Finding:
     detail: str = ""
     port: int | None = None
     references: list[str] = field(default_factory=list)
+    poc: str = ""   # prova de conceito: como reproduzir (URL+payload, request, etc.)
 
     def to_dict(self):
         return self.__dict__.copy()

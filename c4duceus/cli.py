@@ -56,7 +56,21 @@ ALL_TOOLS = ["nmap", "masscan", "whois", "subfinder", "amass", "whatweb", "nikto
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="c4duceus", description="Framework modular de recon/enumeração para pentest autorizado")
+    p = argparse.ArgumentParser(
+        prog="c4duceus",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Framework modular de recon/enumeração para pentest autorizado",
+        epilog="""Exemplos:
+  c4duceus --host exemplo.com.br --i-have-authorization        scan de um alvo
+  c4duceus --host a.com,10.0.0.0/28 -x pay.a.com --i-have-authorization   vários alvos + exclusão
+  c4duceus --host exemplo.com.br -p full --i-have-authorization    perfil completo
+  c4duceus --host exemplo.com.br --remove nuclei,nikto --i-have-authorization   sem essas ferramentas
+  c4duceus --host exemplo.com.br --only portscan,http_enum --i-have-authorization   só essas fases
+  c4duceus scan --scope scope.yaml -y                          escopo por arquivo
+  c4duceus modules      lista as fases       c4duceus doctor   checa ferramentas
+  c4duceus --update     atualiza do GitHub
+
+Mais opções do scan: c4duceus scan --help""")
     p.add_argument("--version", action="version", version=f"c4duceus {__version__}")
     p.add_argument("--update", action="store_true", help="atualiza o C4duceus a partir do GitHub")
     sub = p.add_subparsers(dest="cmd")
@@ -77,7 +91,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--name", help="nome do workspace (padrão: alvo)")
     s.add_argument("--passive", action="store_true", help="somente reconhecimento passivo (sem tráfego ao alvo)")
     s.add_argument("--only", help="lista de módulos separados por vírgula")
-    s.add_argument("--skip", help="módulos a pular, separados por vírgula")
+    s.add_argument("--skip", help="módulos (fases) a pular, separados por vírgula")
+    s.add_argument("--remove", help="desabilita ferramentas e/ou fases neste scan, separadas por vírgula "
+                                    "(ex.: --remove nuclei,nikto,web_scan)")
     s.add_argument("--offline", action="store_true", help="não consulta NVD/CISA")
     s.add_argument("--wordlist", help="wordlist para descoberta de conteúdo (ffuf)")
     s.add_argument("--no-web-active", action="store_true", help="desativa a fase de testes web ativos (XSS/SQLi/redirect)")
@@ -154,6 +170,16 @@ def cmd_scan(a) -> int:
               "em modo não interativo.", file=sys.stderr)
         return 3
 
+    # --remove: nomes podem ser fases (módulos) ou ferramentas externas
+    from c4duceus.core.runner import disable_tools
+    from c4duceus.modules import get_modules
+    remove = [x.strip() for x in (a.remove or "").split(",") if x.strip()]
+    module_names = {m.name for m in get_modules()}
+    remove_modules = [r for r in remove if r in module_names]
+    remove_tools = [r for r in remove if r not in module_names]
+    if remove_tools:
+        disable_tools(remove_tools)
+
     ws = Workspace(a.workspace, a.name or (targets[0] if len(targets) == 1 else f"{targets[0]}+{len(targets) - 1}"))
     log = setup_logging(a.verbose, ws.logfile)
     log.info("workspace: %s", ws.root)
@@ -162,7 +188,8 @@ def cmd_scan(a) -> int:
         "use_masscan": a.use_masscan, "masscan_rate": a.masscan_rate, "threads": a.threads,
         "run_hooks": a.run_hooks, "hooks_dir": a.hooks_dir, "plugins_dir": a.plugins_dir,
         "only_modules": [m.strip() for m in a.only.split(",")] if a.only else None,
-        "skip_modules": ([m.strip() for m in a.skip.split(",")] if a.skip else []) + (["web_scan"] if a.no_web_active else []),
+        "skip_modules": ([m.strip() for m in a.skip.split(",")] if a.skip else [])
+                        + (["web_scan"] if a.no_web_active else []) + remove_modules,
         "targets": targets, "crawl_max_pages": a.crawl_max_pages,
         "nuclei_templates": a.nuclei_templates,
     }

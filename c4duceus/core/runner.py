@@ -33,7 +33,17 @@ _EXTRA_PATHS = [os.path.dirname(sys.executable),
                 os.path.join(os.environ.get("GOPATH", os.path.expanduser("~/go")), "bin")]
 
 
+# Ferramentas desabilitadas via --remove (tratadas como ausentes).
+DISABLED_TOOLS: set[str] = set()
+
+
+def disable_tools(names) -> None:
+    DISABLED_TOOLS.update(n.strip().lower() for n in names if n.strip())
+
+
 def which(tool: str) -> str | None:
+    if tool.lower() in DISABLED_TOOLS:
+        return None
     found = shutil.which(tool)
     if found:
         return found

@@ -74,6 +74,8 @@ def write_markdown(ctx: Context, path: Path) -> Path:
         L.append(f"### [{f.severity.upper()}] {f.title} ({where})")
         if f.detail:
             L.append(f"\n{f.detail}")
+        if getattr(f, "poc", ""):
+            L.append(f"\n**PoC:** `{f.poc}`")
         for r in f.references:
             L.append(f"- {r}")
         L.append("")

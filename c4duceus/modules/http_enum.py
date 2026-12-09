@@ -193,7 +193,8 @@ class HttpEnum(Module):
                     sev, marker = SENSITIVE[path]
                     if not marker or marker.lower() in r.text[:4000].lower():
                         ctx.add_finding(title=f"Arquivo/rota sensível exposto: {path}", severity=sev,
-                                        host=host, port=port, module=self.name, detail=url + path)
+                                        host=host, port=port, module=self.name, detail=url + path,
+                                        poc=f"curl -i '{url}{path}'")
             elif r.status_code in (401, 403):
                 found.append({"path": path, "status": r.status_code})
         return found

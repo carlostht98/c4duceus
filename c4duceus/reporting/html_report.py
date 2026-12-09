@@ -67,7 +67,7 @@ padding:5px 12px;border-radius:16px;margin-right:6px;cursor:pointer}.filters but
 .finding.medium{border-left-color:var(--medium)}.finding.low{border-left-color:var(--low)}.finding.info{border-left-color:var(--info)}
 .finding summary{padding:11px 14px;cursor:pointer;display:flex;gap:10px;align-items:center;list-style:none}
 .finding summary::-webkit-details-marker{display:none}.finding .where{margin-left:auto;color:var(--mut)}
-.finding .body{padding:0 14px 12px 14px;color:var(--mut)}.finding .body p{margin:4px 0;color:var(--txt)}
+.finding .body{padding:0 14px 12px 14px;color:var(--mut)}.finding .body p{margin:4px 0;color:var(--txt)}.poc{margin:6px 0}.poc pre{margin:3px 0;max-height:none;color:#9ef}
 .mut{color:var(--mut)}.empty{color:var(--mut);font-style:italic;padding:10px 0}
 pre{background:#070a10;border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap;max-height:260px;overflow:auto}
 footer{border-top:1px solid var(--line);padding:18px 32px;color:var(--mut);font-size:12px}
@@ -153,9 +153,11 @@ def render(ctx: Context) -> str:
     for f in findings:
         refs = "".join(f'<li><a href="{e(r)}" target="_blank" rel="noopener">{e(r)}</a></li>' for r in f.references)
         where = f"{f.host}:{f.port}" if f.port else f.host
+        poc = getattr(f, "poc", "")
+        poc_html = f'<div class="poc"><span class="mut">PoC (reproduzir):</span><pre>{e(poc)}</pre></div>' if poc else ''
         fcards += f"""<details class="finding {e(f.severity)}"><summary><span class="badge b-{e(f.severity)}">{e(SEV_LABEL.get(f.severity, f.severity))}</span>
 <b>{e(f.title)}</b><span class="where mono">{e(where)}</span></summary><div class="body">
-{f'<p>{e(f.detail)}</p>' if f.detail else ''}<div>Módulo: <code>{e(f.module)}</code></div>{f'<ul>{refs}</ul>' if refs else ''}</div></details>"""
+{f'<p>{e(f.detail)}</p>' if f.detail else ''}{poc_html}<div>Módulo: <code>{e(f.module)}</code></div>{f'<ul>{refs}</ul>' if refs else ''}</div></details>"""
     btns = '<button class="on" data-s="all">Todos</button>' + "".join(
         f'<button data-s="{s}">{SEV_LABEL[s]} ({counts[s]})</button>' for s in SEV_ORDER if counts[s])
     achados = (f'<div class="filters">{btns}<button id="expand">Expandir/recolher</button></div>{fcards}'

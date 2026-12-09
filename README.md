@@ -104,6 +104,7 @@ c4duceus --host exemplo.com.br,10.10.10.0/28 --i-have-authorization        # vá
 c4duceus --host exemplo.com.br -x pagamentos.exemplo.com.br --i-have-authorization   # exclui do escopo
 c4duceus --host 10.10.10.5 -p full --i-have-authorization        # todas as portas, amass, nikto
 c4duceus --host exemplo.com.br --passive --i-have-authorization  # só OSINT, sem tocar no alvo
+c4duceus --host exemplo.com.br --remove nuclei,nikto --i-have-authorization   # desabilita ferramentas/fases
 c4duceus --host exemplo.com.br --only portscan,http_enum --i-have-authorization
 c4duceus --host exemplo.com.br --wordlist /usr/share/seclists/Discovery/Web-Content/common.txt --i-have-authorization
 c4duceus modules                                                 # lista as fases

@@ -222,6 +222,16 @@ class WebScan(Module):
                 self._test_idor(ctx, host, port, method, action, data, name, tested)
         return tested
 
+    @staticmethod
+    def _poc(method, action, data, name, value):
+        """Monta uma prova de conceito reproduzível (URL completa para GET, curl para POST)."""
+        d = dict(data, **{name: value})
+        if method == "post":
+            body = "&".join(f"{k}={up.quote(str(v))}" for k, v in d.items())
+            return f"curl -i -X POST '{action}' --data '{body}'"
+        qs = up.urlencode(d)
+        return f"{action}?{qs}"
+
     def _send(self, method, action, data, name, value):
         d = dict(data, **{name: value})
         try:
@@ -235,10 +245,13 @@ class WebScan(Module):
         r = self._send(method, action, data, name, XSS_PAYLOAD)
         if r is not None and XSS_PAYLOAD in r.text:
             where = f"{action} [{method.upper()} {name}]"
+            poc = self._poc(method, action, data, name, XSS_PAYLOAD)
             tested["xss"].append(where)
             result(self.log, "XSS refletido: %s", where)
+            result(self.log, "  PoC: %s", poc)
             ctx.add_finding(title="Possível XSS refletido", severity="high", host=host, port=port,
-                            module=self.name, detail=f"Parâmetro '{name}' reflete '{XSS_PAYLOAD}' sem codificação em {action} ({method.upper()}).",
+                            module=self.name, poc=poc,
+                            detail=f"Parâmetro '{name}' reflete '{XSS_PAYLOAD}' sem codificação em {action} ({method.upper()}).",
                             references=["https://owasp.org/www-community/attacks/xss/"])
 
     def _test_sqli(self, ctx, host, port, method, action, data, name, tested):
@@ -253,10 +266,13 @@ class WebScan(Module):
             r = self._send(method, action, data, name, "1" + payload)
             if r is not None and SQL_RX.search(r.text) and not SQL_RX.search(base_txt):
                 where = f"{action} [{method.upper()} {name}]"
+                poc = self._poc(method, action, data, name, "1" + payload)
                 tested["sqli"].append(where)
                 result(self.log, "SQLi (erro de SGBD): %s  payload=%s", where, payload)
+                result(self.log, "  PoC: %s", poc)
                 ctx.add_finding(title="Possível SQL injection (error-based)", severity="high", host=host, port=port,
-                                module=self.name, detail=f"Parâmetro '{name}' gerou erro de SGBD com o payload {payload!r} em {action} ({method.upper()}).",
+                                module=self.name, poc=poc,
+                                detail=f"Parâmetro '{name}' gerou erro de SGBD com o payload {payload!r} em {action} ({method.upper()}).",
                                 references=["https://owasp.org/www-community/attacks/SQL_Injection"])
                 return
 
@@ -268,10 +284,13 @@ class WebScan(Module):
             loc = r.headers.get("Location", "")
             if r.status_code in (301, 302, 303, 307, 308) and EVIL_HOST in loc:
                 where = f"{action} [{name}]"
+                poc = self._poc(method, action, data, name, val)
                 tested["open_redirect"].append(where)
                 result(self.log, "Open redirect: %s -> %s", where, loc)
+                result(self.log, "  PoC: %s", poc)
                 ctx.add_finding(title="Possível open redirect", severity="medium", host=host, port=port,
-                                module=self.name, detail=f"Parâmetro '{name}' redireciona para host externo ({loc}) em {action}.",
+                                module=self.name, poc=poc,
+                                detail=f"Parâmetro '{name}' redireciona para host externo ({loc}) em {action}.",
                                 references=["https://owasp.org/www-community/attacks/Unvalidated_Redirects_and_Forwards_Cheat_Sheet"])
                 return
 
@@ -280,10 +299,12 @@ class WebScan(Module):
             r = self._send(method, action, data, name, payload)
             if r is not None and LFI_RX.search(r.text):
                 where = f"{action} [{method.upper()} {name}]"
+                poc = self._poc(method, action, data, name, payload)
                 tested["lfi"].append(where)
                 result(self.log, "LFI / path traversal: %s  payload=%s", where, payload)
+                result(self.log, "  PoC: %s", poc)
                 ctx.add_finding(title="Possível LFI / path traversal", severity="high", host=host, port=port,
-                                module=self.name,
+                                module=self.name, poc=poc,
                                 detail=f"Parâmetro '{name}' retornou conteúdo de arquivo do sistema com {payload!r} em {action}.",
                                 references=["https://owasp.org/www-community/attacks/Path_Traversal"])
                 return
@@ -293,10 +314,12 @@ class WebScan(Module):
             r = self._send(method, action, data, name, val)
             if r is not None and RFI_RX.search(r.text):
                 where = f"{action} [{method.upper()} {name}]"
+                poc = self._poc(method, action, data, name, val)
                 tested["rfi"].append(where)
                 result(self.log, "RFI/SSRF (tentativa de busca remota): %s", where)
+                result(self.log, "  PoC: %s", poc)
                 ctx.add_finding(title="Possível RFI / SSRF", severity="high", host=host, port=port,
-                                module=self.name,
+                                module=self.name, poc=poc,
                                 detail=f"Parâmetro '{name}' tentou buscar uma URL externa ({val}) em {action} (erro de inclusão/stream remoto).",
                                 references=["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery"])
                 return
@@ -327,8 +350,10 @@ class WebScan(Module):
         if hits:
             where = f"{action} [{method.upper()} {name}]"
             tested["idor"].append(where)
+            poc = self._poc(method, action, data, name, str(hits[0]))
             result(self.log, "Possível IDOR: %s  (ids vizinhos acessíveis: %s)", where, hits)
+            result(self.log, "  PoC: %s", poc)
             ctx.add_finding(title="Possível IDOR (referência direta a objeto)", severity="medium", host=host, port=port,
-                            module=self.name,
+                            module=self.name, poc=poc,
                             detail=f"Parâmetro de ID '{name}' em {action}: valores vizinhos ({', '.join(map(str, hits))}) retornam outros recursos sem bloqueio aparente. Validar manualmente.",
                             references=["https://owasp.org/www-community/attacks/Insecure_Direct_Object_References"])

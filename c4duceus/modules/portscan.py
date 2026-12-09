@@ -71,14 +71,16 @@ class PortScan(Module):
     # ------------------------------------------------------------------
     def _nmap(self, ctx, ip, profile, ports=None):
         xml_path = ctx.workspace.raw_path(self.name, f"nmap_{ip}.xml")
-        cmd = ["nmap", "-Pn", "-sV", "--version-light", "-T4", "--open", "-oX", str(xml_path)]
+        intensity = "7" if profile == "normal" else "9"
+        # detecção de versão mais agressiva para evitar "tcpwrapped": intensidade alta e banner
+        cmd = ["nmap", "-Pn", "-sV", "--version-intensity", intensity, "-T4", "--open",
+               "--max-retries", "2", "-oX", str(xml_path)]
         if ports:
             cmd += ["-p", ",".join(map(str, sorted(ports)))]
         else:
             cmd += PROFILE_ARGS.get(profile, PROFILE_ARGS["normal"])
         if profile != "quick":
-            # scripts padrão (default) + vulners: correlação de CVEs por versão feita pelo próprio nmap
-            scripts = "default,vulners" if profile == "normal" else "default,vulners,vuln"
+            scripts = "default,banner,vulners" if profile == "normal" else "default,banner,vulners,vuln"
             cmd += ["--script", scripts, "--script-args", "mincvss=0.0"]
         cmd.append(ip)
         self.log.info("nmap em %s (%s)", ip, "portas do masscan" if ports else profile)
@@ -86,7 +88,30 @@ class PortScan(Module):
         ctx.workspace.save_raw(self.name, f"nmap_{ip}.txt", r.stdout)
         xml = xml_path.read_text(encoding="utf-8", errors="replace") if xml_path.exists() else ""
         ports = parse_nmap_xml(xml).get(ip, {})
+        ports = self._rescan_tcpwrapped(ctx, ip, ports)
         self._vuln_findings(ctx, ip, ports)
+        return ports
+
+    def _rescan_tcpwrapped(self, ctx, ip, ports):
+        """Segunda passada direcionada nas portas que vieram como tcpwrapped/unknown, com
+        detecção de versão no máximo e todas as sondas (--version-all), para identificar o serviço real."""
+        suspect = [p for p, s in ports.items()
+                   if s.get("state") == "open" and (s.get("service") in ("tcpwrapped", "unknown", "") or not s.get("product"))]
+        if not suspect:
+            return ports
+        self.log.info("reexaminando %d porta(s) sem identificação clara em %s", len(suspect), ip)
+        xml_path = ctx.workspace.raw_path(self.name, f"nmap_{ip}_rescan.xml")
+        cmd = ["nmap", "-Pn", "-sV", "--version-all", "--version-intensity", "9", "-T4",
+               "-p", ",".join(map(str, sorted(suspect))), "--script", "banner",
+               "--host-timeout", "300s", "-oX", str(xml_path), ip]
+        r = run_tool(cmd, timeout=ctx.options.get("scan_timeout", 1200), on_line=self._nmap_line(ip))
+        ctx.workspace.save_raw(self.name, f"nmap_{ip}_rescan.txt", r.stdout)
+        xml = xml_path.read_text(encoding="utf-8", errors="replace") if xml_path.exists() else ""
+        rescanned = parse_nmap_xml(xml).get(ip, {})
+        for p, s in rescanned.items():
+            # mantém o melhor resultado (o que trouxe serviço/produto real)
+            if s.get("state") == "open" and s.get("service") not in ("tcpwrapped", ""):
+                ports[p] = s
         return ports
 
     def _vuln_findings(self, ctx, ip, ports):
