@@ -19,6 +19,10 @@ classifiers = [
   "Environment :: Console",
 ]
 
+[project.urls]
+Homepage = "https://github.com/carlostht98/c4duceus"
+Issues = "https://github.com/carlostht98/c4duceus/issues"
+
 [project.optional-dependencies]
 extras = ["pymongo>=4"]
 dev = ["pytest>=8"]

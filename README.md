@@ -44,7 +44,7 @@ com relatórios em JSON, Markdown e HTML.
 ## Instalação
 
 ```bash
-git clone https://github.com/<seu-usuario>/c4duceus.git
+git clone https://github.com/carlostht98/c4duceus.git
 cd c4duceus
 ./install.sh            # cria .venv, instala o C4duceus e mostra quais ferramentas faltam
 ./install.sh --tools    # idem, e tenta instalar nmap, masscan, whatweb, nikto, subfinder...
