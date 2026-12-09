@@ -282,9 +282,38 @@ def render(ctx: Context) -> str:
                       e(st.get("seconds", "-")), tools or '<span class="mut">-</span>'))
     exec_html = _table(["Módulo", "Status", "Tempo (s)", "Ferramentas (verde = usada, cinza = ausente)"], mrows)
 
+    # ---------------- APIs identificadas
+    apis = ctx.data.get("api_discovery") or {}
+    api_cards = ""
+    n_api_eps = 0
+    for base, d in apis.items():
+        eps = d.get("endpoints", [])
+        n_api_eps += len(eps)
+        tipos = ", ".join(d.get("types", [])) or "rest"
+        extras = []
+        if d.get("swagger"):
+            extras.append(f'Swagger/OpenAPI: <a class="mono" href="{e(d["swagger"])}" target="_blank" rel="noopener">{e(d["swagger"])}</a>')
+        if d.get("graphql"):
+            extras.append("GraphQL detectado")
+        if d.get("soap"):
+            extras.append("SOAP/WSDL detectado")
+        checks = d.get("checks", {})
+        chk = []
+        for k, lab in (("cors", "CORS mal configurado"), ("methods", "métodos perigosos"),
+                       ("verbose_error", "erros verbosos"), ("no_auth", "sem autenticação (JSON)")):
+            if checks.get(k):
+                chk.append(f"{lab}: {len(checks[k])}")
+        eps_html = '<div class="chips mono">' + "".join(f'<span>/{e(x)}</span>' for x in eps[:200]) + "</div>" if eps else '<span class="mut">nenhum endpoint listado</span>'
+        api_cards += f"""<div class="card host"><h3>{e(base)} <small class="mut">{e(tipos)}</small></h3>
+{('<p class="mut">' + ' · '.join(extras) + '</p>') if extras else ''}
+{('<p class="mut">Checagens: ' + ', '.join(chk) + '</p>') if chk else ''}
+<b>{len(eps)} endpoints</b>{eps_html}</div>"""
+    api_html = api_cards or '<p class="empty">Nenhuma API identificada.</p>'
+
     sections = [("resumo", "Resumo", resumo, None), ("escopo", "Escopo e autorização", escopo, None),
                 ("achados", "Achados", achados, len(findings)), ("hosts", "Hosts e portas", hosts_html, n_ports),
                 ("web", "Serviços web", web_html, len(web)),
+                ("apis", "APIs identificadas", api_html, n_api_eps or (len(apis) or None)),
                 ("content", "Descoberta de conteúdo", disc_html, sum(len(set(v)) for v in disc.values()) or None),
                 ("surface", "Superfície de ataque", surf_html,
                  sum(len(d.get("attack_surface", [])) for d in ws.values()) or None),

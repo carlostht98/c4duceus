@@ -32,10 +32,13 @@ com relatórios em JSON, Markdown e HTML.
 | Varredura | `portscan` | Portas TCP + detecção de serviço/versão + CVEs por versão (nmap `vulners`/`vuln`) | nmap, masscan (fallback em Python) |
 | Enumeração | `service_enum` | Checagens por serviço: SMB (signing, SMBv1), SSH, FTP anônimo, AXFR de DNS, Redis/MongoDB/Elasticsearch/Memcached/Docker API sem autenticação, RDP, LDAP, SQL... | nmap NSE (safe), enum4linux-ng, ssh-audit |
 | Enumeração web | `http_enum` | Título, headers de segurança, cookies, TLS, robots/sitemap, arquivos sensíveis (.git, .env, actuator...) e **descoberta de conteúdo** (diretórios/arquivos) | whatweb, nikto, ffuf/gobuster (ou fallback em Python) |
+| API | `api_discovery` | Descobre APIs (REST/GraphQL/Swagger/OpenAPI/SOAP), extrai endpoints e checa CORS, métodos HTTP, introspection e erros verbosos | — |
 | Web ativo | `web_scan` | Crawler que mapeia a superfície de ataque (URLs, parâmetros, formulários) e testa **XSS, SQLi, LFI/path traversal, RFI/SSRF, IDOR e open redirect** (detecção) | — |
 | Análise | `fingerprint` | Inventário de tecnologias e versões (nmap + assinaturas HTTP) | |
+| Análise | `sqlmap` | Confirma SQLi com o sqlmap nas URLs que o web_scan marcou (detecção, sem dump) | sqlmap |
 | Análise | `nuclei` | Scanner de vulnerabilidades/exposições com os templates do Nuclei (alimentado pelas URLs e caminhos descobertos) | nuclei |
 | Análise | `cve_correlate` | Correlação de versões com CVEs (NVD 2.0) e destaque das exploradas ativamente (CISA KEV) | |
+| Análise | `nmap_vuln` | Fase final: scripts `vuln`/`vulners` do nmap nas portas abertas (roda por último para não atrasar o fluxo) | nmap |
 | Integração | `hooks` | Roda seus próprios scripts com o resultado (`--run-hooks`) | o que você quiser |
 
 - **As fases se encadeiam:** o recon alimenta a descoberta de hosts; as portas abertas alimentam a enumeração por serviço e web; os caminhos descobertos e o robots alimentam o crawler e o Nuclei; as versões detectadas alimentam a correlação de CVEs. Cada fase usa o resultado da anterior.

@@ -97,6 +97,8 @@ Mais opções do scan: c4duceus scan --help""")
     s.add_argument("--offline", action="store_true", help="não consulta NVD/CISA")
     s.add_argument("--wordlist", help="wordlist para descoberta de conteúdo (ffuf)")
     s.add_argument("--no-web-active", action="store_true", help="desativa a fase de testes web ativos (XSS/SQLi/redirect)")
+    s.add_argument("--no-sqlmap", action="store_true", help="não confirma SQLi com sqlmap")
+    s.add_argument("--no-nmap-vuln", action="store_true", help="pula a fase final de scripts vuln do nmap")
     s.add_argument("--crawl-max-pages", type=int, help="limite de páginas no crawler web")
     s.add_argument("--nuclei-templates", help="caminho de templates do Nuclei (-t)")
     s.add_argument("--use-masscan", action="store_true", help="usa masscan no perfil full")
@@ -193,6 +195,7 @@ def cmd_scan(a) -> int:
                         + (["web_scan"] if a.no_web_active else []) + remove_modules,
         "targets": targets, "crawl_max_pages": a.crawl_max_pages,
         "nuclei_templates": a.nuclei_templates,
+        "no_sqlmap": a.no_sqlmap, "no_nmap_vuln": a.no_nmap_vuln,
     }
     ctx = Context(target=label, scope=scope, workspace=ws, options=opts)
     for t in targets:

@@ -46,6 +46,21 @@ def write_markdown(ctx: Context, path: Path) -> Path:
         for host, items in techs.items():
             L.append(f"- **{host}**: " + ", ".join(sorted({f"{t['name']} {t['version']}".strip() for t in items})))
         L.append("")
+    apis = ctx.data.get("api_discovery") or {}
+    if apis:
+        L += ["## APIs identificadas", ""]
+        for base, d in apis.items():
+            L.append(f"### {base} ({', '.join(d.get('types', [])) or 'rest'})")
+            if d.get("swagger"):
+                L.append(f"- Swagger/OpenAPI: {d['swagger']}")
+            if d.get("graphql"):
+                L.append("- GraphQL detectado")
+            if d.get("soap"):
+                L.append("- SOAP/WSDL detectado")
+            eps = d.get("endpoints", [])
+            if eps:
+                L.append(f"- {len(eps)} endpoints: " + ", ".join(f"/{x}" for x in eps[:80]))
+            L.append("")
     disc = ctx.data.get("_discovered_paths") or {}
     if disc:
         L += ["## Descoberta de conteúdo", ""]

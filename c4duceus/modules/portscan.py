@@ -80,8 +80,9 @@ class PortScan(Module):
         else:
             cmd += PROFILE_ARGS.get(profile, PROFILE_ARGS["normal"])
         if profile != "quick":
-            scripts = "default,banner,vulners" if profile == "normal" else "default,banner,vulners,vuln"
-            cmd += ["--script", scripts, "--script-args", "mincvss=0.0"]
+            # 'vulners' é rápido (baseado na versão); a categoria pesada 'vuln' vai para a
+            # fase final nmap_vuln, para não atrasar o fluxo principal.
+            cmd += ["--script", "default,banner,vulners", "--script-args", "mincvss=0.0"]
         cmd.append(ip)
         self.log.info("nmap em %s (%s)", ip, "portas do masscan" if ports else profile)
         r = run_tool(cmd, timeout=ctx.options.get("scan_timeout", 3600), on_line=self._nmap_line(ip))

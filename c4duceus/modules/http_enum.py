@@ -224,8 +224,12 @@ class HttpEnum(Module):
                     text = line[2:].strip()
                     result(self.log, "nikto %s: %s", url, text[:180])
                     ext.setdefault("nikto_findings", []).append(text)
-            maxtime = "900s" if ctx.options.get("profile") == "full" else "300s"
-            r = run_tool(["nikto", "-h", url, "-Tuning", "b2378", "-nointeractive", "-maxtime", maxtime],
+            # Tuning abrangente, sem a categoria 6 (DoS): 1 arquivos interessantes, 2 misconfig,
+            # 3 info disclosure, 4 injection/XSS, 5 RFI no webroot, 7 RFI server-wide, 8 cmd exec,
+            # 9 SQLi, a bypass de auth, b identificação de software, c inclusão de fonte remota.
+            tuning = "1234578abc" if ctx.options.get("profile") != "full" else "123457890abc"
+            maxtime = "1200s" if ctx.options.get("profile") == "full" else "420s"
+            r = run_tool(["nikto", "-h", url, "-Tuning", tuning, "-nointeractive", "-maxtime", maxtime],
                          timeout=int(maxtime[:-1]) + 60, on_line=nk)
             ctx.workspace.save_raw(self.name, f"nikto_{safe}.txt", r.stdout)
             for text in ext.get("nikto_findings", [])[:40]:
