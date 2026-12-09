@@ -15,7 +15,7 @@
 - [ ] Retomada de scans interrompidos a partir do `state.json`
 - [ ] Execução paralela de hosts
 
-## Pro (ideias reservadas para uma edição comercial)
+## Pro (Em Breve)
 
 - Interface web multiusuário com histórico de engajamentos
 - Varreduras agendadas e diff entre execuções (monitoramento de superfície de ataque)
@@ -23,6 +23,5 @@
 - Relatório executivo em PDF com a marca do cliente
 - Integração com Jira/DefectDojo
 - Coleta autenticada (credenciais fornecidas pelo cliente) para auditoria de configuração
+- Entre outras atualizações!
 
-Como o autor detém os direitos do código, ele pode licenciar a edição Pro separadamente
-(modelo open core), mesmo com a edição Community em GPL.
