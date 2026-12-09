@@ -8,9 +8,6 @@
 
 # C4duceus
 
-**Framework modular de reconhecimento e enumeração para pentest e red team autorizados.**
-Criado e assinado por **Cadu** (o nome é um trocadilho: *Cadu* + *Caduceus*, o bastão de Hermes).
-
 O C4duceus orquestra ferramentas consagradas (nmap, masscan, subfinder, amass, whatweb, nikto,
 ffuf, enum4linux-ng, ssh-audit...) num pipeline automatizado que cobre as fases de
 descoberta da cyber kill chain: do reconhecimento passivo até o inventário de serviços,
