@@ -229,8 +229,7 @@ reservado para uma futura edição Pro.
 
 ## Contribuindo
 
-Pull requests são bem-vindos: módulos novos, assinaturas de fingerprint, melhorias nos
-relatórios. Rode `pip install -e .[dev] && pytest` antes de abrir o PR.
+Em breve.
 
 ## Licença
 
