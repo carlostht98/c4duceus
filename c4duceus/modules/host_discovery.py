@@ -5,6 +5,7 @@ import socket
 from concurrent.futures import ThreadPoolExecutor
 
 from c4duceus.core.context import Context
+from c4duceus.core.logger import result
 from c4duceus.core.runner import have, run_tool
 from c4duceus.modules.base import Module
 
@@ -34,6 +35,8 @@ class HostDiscovery(Module):
             self.log.info("nmap ausente: usando TCP connect em %s", PROBE_PORTS)
             with ThreadPoolExecutor(max_workers=ctx.options.get("threads", 32)) as ex:
                 alive = {ip for ip, up in zip(targets, ex.map(self._tcp_alive, targets)) if up}
+            for ip in sorted(alive):
+                result(self.log, "host ativo: %s", ip)
 
         for ip, names in targets.items():
             for host in names:
@@ -44,7 +47,10 @@ class HostDiscovery(Module):
         ctx.data[self.name] = {"alive_ips": sorted(alive)}
 
     def _nmap(self, ctx, ips):
-        r = run_tool(["nmap", "-sn", "-n", "-oG", "-", *ips], timeout=900)
+        def cb(line):
+            if line.startswith("Host:") and "Status: Up" in line:
+                result(self.log, "host ativo: %s", line.split()[1])
+        r = run_tool(["nmap", "-sn", "-n", "-oG", "-", *ips], timeout=900, on_line=cb)
         ctx.workspace.save_raw(self.name, "nmap_sn.gnmap", r.stdout)
         alive = {l.split()[1] for l in r.stdout.splitlines() if l.startswith("Host:") and "Status: Up" in l}
         # hosts que bloqueiam ICMP: considerar ativos se nmap não confirmou (fase de portas decide)

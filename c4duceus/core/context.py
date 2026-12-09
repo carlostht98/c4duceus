@@ -4,8 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from c4duceus.core.logger import finding, get_logger, result
 from c4duceus.core.scope import Scope
 from c4duceus.core.workspace import Workspace
+
+_log = get_logger("c4duceus.results")
 
 
 @dataclass
@@ -39,6 +42,8 @@ class Context:
         """Adiciona host somente se estiver no escopo. Retorna True se adicionado."""
         if not self.scope.host_in_scope(host, ips):
             return False
+        if host not in self.hosts and source not in ("target", "scope"):
+            result(_log, "host em escopo: %s (%s) via %s", host, ", ".join(ips or []) or "sem IP", source)
         h = self.hosts.setdefault(host, {"ips": [], "alive": None, "ports": {}, "sources": []})
         for ip in ips or []:
             if ip not in h["ips"]:
@@ -48,7 +53,10 @@ class Context:
         return True
 
     def add_finding(self, **kw) -> None:
-        self.findings.append(Finding(**kw))
+        f = Finding(**kw)
+        self.findings.append(f)
+        where = f"{f.host}:{f.port}" if f.port else f.host
+        finding(_log, f.severity, "%-8s %s  (%s)", f.severity.upper(), f.title, where)
 
     def open_ports(self, host: str) -> dict:
         return {int(p): v for p, v in self.hosts.get(host, {}).get("ports", {}).items()

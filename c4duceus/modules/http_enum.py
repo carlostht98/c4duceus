@@ -12,6 +12,7 @@ import requests
 import urllib3
 
 from c4duceus.core.context import Context
+from c4duceus.core.logger import result
 from c4duceus.core.runner import have, run_tool
 from c4duceus.modules.base import Module
 
@@ -57,6 +58,9 @@ class HttpEnum(Module):
             info = self._probe(sess, url)
             if info is None:
                 continue
+            server = info["headers"].get("Server") or info["headers"].get("server") or ""
+            result(self.log, "%s  [%s]  %s%s", url, info["status"], info["title"][:70] or "(sem título)",
+                   f"  ({server})" if server else "")
             if scheme == "https":
                 info["tls"] = self._tls_info(host, port)
                 self._tls_findings(ctx, host, port, info["tls"])
@@ -173,6 +177,7 @@ class HttpEnum(Module):
                 continue
             if r.status_code == 200 and abs(len(r.content) - base_len) > 32:
                 found.append({"path": path, "status": r.status_code, "length": len(r.content)})
+                result(self.log, "caminho encontrado: %s%s [200, %d bytes]", url, path, len(r.content))
                 if path in SENSITIVE:
                     sev, marker = SENSITIVE[path]
                     if not marker or marker.lower() in r.text[:4000].lower():
@@ -186,19 +191,47 @@ class HttpEnum(Module):
         ext = {}
         safe = url.replace("://", "_").replace(":", "_").replace("/", "_")
         if have("whatweb"):
-            r = run_tool(["whatweb", "--color=never", "-a", "1", url], timeout=120)
+            def ww(line):
+                if line.startswith("http"):
+                    # "http://x [200 OK] Apache[2.4], Country[...], ..." -> só os plugins úteis
+                    plugins = re.findall(r"(\w[\w .-]*)\[([^\]]+)\]", line.split("]", 1)[-1])
+                    keep = [f"{n.strip()} {v}" for n, v in plugins
+                            if n.strip() not in ("Country", "IP", "Title", "UncommonHeaders", "HTTPServer")]
+                    if keep:
+                        result(self.log, "whatweb %s: %s", url, ", ".join(keep[:12]))
+            r = run_tool(["whatweb", "--color=never", "-a", "1", url], timeout=120, on_line=ww)
             ctx.workspace.save_raw(self.name, f"whatweb_{safe}.txt", r.stdout)
             ext["whatweb"] = r.stdout.strip()[:2000]
         if have("nikto") and ctx.options.get("profile") == "full":
+            noise = ("Target IP", "Target Hostname", "Target Port", "Start Time", "End Time", "host(s) tested",
+                     "Server:", "requests:", "No CGI Directories", "Scan terminated", "SSL Info", "Ciphers",
+                     "Issuer", "Subject", "Root page")
+
+            def nk(line):
+                if line.startswith("+ ") and not any(n in line for n in noise):
+                    result(self.log, "nikto %s: %s", url, line[2:][:180])
             # Tuning restrito a checagens de informação/configuração (sem injeção/DoS)
             r = run_tool(["nikto", "-h", url, "-Tuning", "b23", "-nointeractive", "-maxtime", "600s"],
-                         timeout=700)
+                         timeout=700, on_line=nk)
             ctx.workspace.save_raw(self.name, f"nikto_{safe}.txt", r.stdout)
             ext["nikto"] = "ver raw/http_enum"
         wordlist = ctx.options.get("wordlist")
         if wordlist and have("ffuf"):
+            def ff(line):
+                if line and " " not in line.strip():
+                    result(self.log, "conteúdo: %s/%s", url, line.strip())
             r = run_tool(["ffuf", "-u", url + "/FUZZ", "-w", wordlist, "-mc", "200,204,301,302,401,403",
-                          "-rate", str(ctx.options.get("http_rate", 50)), "-s"], timeout=1800)
+                          "-rate", str(ctx.options.get("http_rate", 50)), "-s", "-noninteractive"],
+                         timeout=1800, on_line=ff)
             ctx.workspace.save_raw(self.name, f"ffuf_{safe}.txt", r.stdout)
+            ext["content_discovery"] = r.stdout.splitlines()[:500]
+        elif wordlist and have("gobuster"):
+            def gb(line):
+                m = re.match(r"^(/\S*)\s+\(Status: (\d+)\)", line)
+                if m:
+                    result(self.log, "conteúdo: %s%s [%s]", url, m.group(1), m.group(2))
+            r = run_tool(["gobuster", "dir", "-u", url, "-w", wordlist, "-q", "--no-color", "-k",
+                          "-t", "10"], timeout=1800, on_line=gb)
+            ctx.workspace.save_raw(self.name, f"gobuster_{safe}.txt", r.stdout)
             ext["content_discovery"] = r.stdout.splitlines()[:500]
         return ext

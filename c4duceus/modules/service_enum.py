@@ -15,6 +15,9 @@ import socket
 import requests
 
 from c4duceus.core.context import Context
+import re
+
+from c4duceus.core.logger import result
 from c4duceus.core.runner import have, run_tool
 from c4duceus.modules.base import Module
 from c4duceus.modules.portscan import parse_nmap_xml
@@ -96,6 +99,10 @@ class ServiceEnum(Module):
                       "--script-args", "safe=1", "-oX", "-", ip], timeout=900)
         ctx.workspace.save_raw(self.name, f"nse_{ip}.xml", r.stdout)
         for port, entry in parse_nmap_xml(r.stdout).get(ip, {}).items():
+            for sid, out in (entry.get("scripts") or {}).items():
+                first = next((l.strip() for l in (out or "").splitlines() if l.strip()), "")
+                if first:
+                    result(self.log, "%s:%s %s: %s", host, port, sid, first[:140])
             if entry.get("scripts"):
                 hres.setdefault(port, {})["nse"] = entry["scripts"]
                 out = " ".join(entry["scripts"].values()).lower()
@@ -114,6 +121,7 @@ class ServiceEnum(Module):
             ftp = ftplib.FTP()
             ftp.connect(ip, port, timeout=10)
             banner = ftp.getwelcome()
+            result(self.log, "FTP %s:%s banner: %s", host, port, banner[:100])
             try:
                 ftp.login("anonymous", "anonymous@example.com")
                 listing = ftp.nlst()[:50]
@@ -133,7 +141,10 @@ class ServiceEnum(Module):
     def _check_ssh(self, ctx, host, ip, port, svc):
         out = {"banner": svc.get("banner") or f"{svc.get('product','')} {svc.get('version','')}".strip()}
         if have("ssh-audit"):
-            r = run_tool(["ssh-audit", "-n", "-p", str(port), ip], timeout=120)
+            def sa(line):
+                if "[fail]" in line or "[warn]" in line:
+                    result(self.log, "ssh-audit %s:%s %s", host, port, re.sub(r"\s+", " ", line.strip())[:160])
+            r = run_tool(["ssh-audit", "-n", "-p", str(port), ip], timeout=120, on_line=sa)
             ctx.workspace.save_raw(self.name, f"ssh-audit_{ip}_{port}.txt", r.stdout)
             out["ssh_audit"] = "ver raw/service_enum"
         return out
@@ -157,7 +168,10 @@ class ServiceEnum(Module):
 
     def _check_microsoft_ds(self, ctx, host, ip, port, svc):
         if have("enum4linux-ng"):
-            r = run_tool(["enum4linux-ng", "-A", "-oJ", "-", ip], timeout=600)
+            def e4(line):
+                if line.lstrip().startswith("[+]"):
+                    result(self.log, "enum4linux-ng %s: %s", host, line.strip()[4:][:160])
+            r = run_tool(["enum4linux-ng", "-A", ip], timeout=600, on_line=e4)
             ctx.workspace.save_raw(self.name, f"enum4linux-ng_{ip}.txt", r.stdout)
             return {"enum4linux_ng": "ver raw/service_enum"}
         return {}

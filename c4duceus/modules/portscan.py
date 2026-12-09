@@ -10,6 +10,9 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
 from c4duceus.core.context import Context
+import re
+
+from c4duceus.core.logger import result
 from c4duceus.core.runner import have, run_tool
 from c4duceus.modules.base import Module
 
@@ -67,7 +70,8 @@ class PortScan(Module):
 
     # ------------------------------------------------------------------
     def _nmap(self, ctx, ip, profile, ports=None):
-        cmd = ["nmap", "-Pn", "-sV", "--version-light", "-T4", "-oX", "-"]
+        xml_path = ctx.workspace.raw_path(self.name, f"nmap_{ip}.xml")
+        cmd = ["nmap", "-Pn", "-sV", "--version-light", "-T4", "--open", "-oX", str(xml_path)]
         if ports:
             cmd += ["-p", ",".join(map(str, sorted(ports)))]
         else:
@@ -75,13 +79,29 @@ class PortScan(Module):
         if profile != "quick":
             cmd += ["-sC"]      # scripts NSE padrão (categoria 'default', não intrusivos)
         cmd.append(ip)
-        r = run_tool(cmd, timeout=ctx.options.get("scan_timeout", 3600))
-        ctx.workspace.save_raw(self.name, f"nmap_{ip}.xml", r.stdout)
-        return parse_nmap_xml(r.stdout).get(ip, {})
+        self.log.info("nmap em %s (%s)", ip, "portas do masscan" if ports else profile)
+        r = run_tool(cmd, timeout=ctx.options.get("scan_timeout", 3600), on_line=self._nmap_line(ip))
+        ctx.workspace.save_raw(self.name, f"nmap_{ip}.txt", r.stdout)
+        xml = xml_path.read_text(encoding="utf-8", errors="replace") if xml_path.exists() else ""
+        return parse_nmap_xml(xml).get(ip, {})
+
+    def _nmap_line(self, ip):
+        rx = re.compile(r"^(\d+)/(tcp|udp)\s+open\s+(\S+)\s*(.*)$")
+
+        def cb(line):
+            m = rx.match(line)
+            if m:
+                port, proto, svc, ver = m.groups()
+                result(self.log, "%s  %s/%s  %-14s %s", ip, port, proto, svc, ver.strip())
+        return cb
 
     def _masscan(self, ctx, ips):
         rate = str(ctx.options.get("masscan_rate", 1000))
-        r = run_tool(["masscan", "-p1-65535", "--rate", rate, "-oL", "-", *ips], timeout=3600)
+        def cb(line):
+            parts = line.split()
+            if len(parts) >= 4 and parts[0] == "open":
+                result(self.log, "masscan: %s  %s/%s", parts[3], parts[2], parts[1])
+        r = run_tool(["masscan", "-p1-65535", "--rate", rate, "-oL", "-", *ips], timeout=3600, on_line=cb)
         ctx.workspace.save_raw(self.name, "masscan.txt", r.stdout)
         found: dict[str, set[int]] = {}
         for line in r.stdout.splitlines():
@@ -108,6 +128,7 @@ class PortScan(Module):
             for res in ex.map(probe, TOP_PORTS):
                 if res:
                     port, banner = res
+                    result(self.log, "%s  %s/tcp  %-14s %s", ip, port, GUESS.get(port, "?"), banner[:60])
                     ports[port] = {"state": "open", "protocol": "tcp", "service": GUESS.get(port, ""),
                                    "product": "", "version": "", "banner": banner, "cpe": [],
                                    "tunnel": "ssl" if port in (443, 8443, 993, 995, 465) else ""}

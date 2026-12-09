@@ -17,6 +17,7 @@ from pathlib import Path
 import requests
 
 from c4duceus.core.context import Context
+from c4duceus.core.logger import result
 from c4duceus.modules.base import Module
 
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
@@ -52,6 +53,8 @@ class CveCorrelate(Module):
                         continue
                     for c in cves:
                         c["kev"] = c["id"] in kev
+                    result(self.log, "%s %s (%s): %d CVEs, maior CVSS %s", t["name"], t["version"], host,
+                           len(cves), max((c["score"] or 0) for c in cves))
                     results.setdefault(host, []).append({"tech": t["name"], "version": t["version"],
                                                          "port": t["port"], "cpe": cpe, "cves": cves})
                     top = sorted(cves, key=lambda c: (c["kev"], c["score"] or 0), reverse=True)[:5]
@@ -84,6 +87,8 @@ class CveCorrelate(Module):
 
     def _query(self, cpe: str) -> list[dict]:
         p, data = self._cached("nvd:" + cpe, 7 * 86400)
+        if data is None and getattr(self, "nvd_down", False):
+            return []
         if data is None:
             headers = {"apiKey": self.api_key} if self.api_key else {}
             try:
@@ -96,7 +101,8 @@ class CveCorrelate(Module):
                 data = r.json()
                 p.write_text(json.dumps(data))
             except (requests.RequestException, ValueError) as e:
-                self.log.warning("NVD indisponível: %s", e)
+                self.log.warning("NVD indisponível (%s); correlação de CVE pulada", type(e).__name__)
+                self.nvd_down = True
                 return []
         out = []
         for v in data.get("vulnerabilities", []):

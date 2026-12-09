@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 
 from c4duceus.core.context import Context
+from c4duceus.core.logger import result
 from c4duceus.modules.base import Module
 
 # assinatura: (nome, vendor_cpe, product_cpe, fonte, regex com grupo opcional de versão)
@@ -79,6 +80,9 @@ class Fingerprint(Module):
                 cpe = [f"cpe:2.3:a:{vendor}:{product}:{version}"] if vendor and version else []
                 inventory.setdefault(host, []).append(
                     {"name": name, "version": version, "port": port, "source": f"http:{src}", "cpe": cpe})
+        for host, items in inventory.items():
+            techs = sorted({f"{t['name']} {t['version']}".strip() for t in items})
+            result(self.log, "%s: %s", host, ", ".join(techs))
         ctx.data[self.name] = inventory
         n = sum(len(v) for v in inventory.values())
         self.log.info("%d tecnologias identificadas em %d hosts", n, len(inventory))

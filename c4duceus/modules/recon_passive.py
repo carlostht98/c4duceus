@@ -7,6 +7,7 @@ import json
 import requests
 
 from c4duceus.core.context import Context
+from c4duceus.core.logger import result
 from c4duceus.core.runner import have, run_tool
 from c4duceus.core.scope import classify_target, resolve
 from c4duceus.modules.base import Module
@@ -48,6 +49,11 @@ class PassiveRecon(Module):
         out: dict = {}
         out["whois"] = self._whois(ctx, domain)
         out["dns"] = self._dns_records(domain)
+        for rt in ("A", "AAAA", "MX", "NS"):
+            if out["dns"].get(rt):
+                result(self.log, "DNS %-4s %s: %s", rt, domain, ", ".join(out["dns"][rt][:6]))
+        for line in (out["whois"] or {}).get("summary", [])[:4]:
+            result(self.log, "WHOIS %s", line)
         out["mail_security"] = self._mail_security(ctx, domain, out["dns"])
 
         subs = {domain}
@@ -90,6 +96,8 @@ class PassiveRecon(Module):
             r = requests.get(f"https://rdap.org/{kind}/{value}", timeout=20, headers=UA)
             if r.ok:
                 j = r.json()
+                if j.get("name") or j.get("handle"):
+                    result(self.log, "RDAP %s: %s", value, j.get("name") or j.get("handle"))
                 return {"handle": j.get("handle"), "name": j.get("name"),
                         "events": j.get("events"), "status": j.get("status"),
                         "nameservers": [n.get("ldhName") for n in j.get("nameservers", [])]}

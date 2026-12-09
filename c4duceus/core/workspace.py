@@ -24,6 +24,11 @@ class Workspace:
     def logfile(self) -> str:
         return str(self.root / "c4duceus.log")
 
+    def raw_path(self, module: str, name: str) -> Path:
+        d = self.raw / _slug(module)
+        d.mkdir(exist_ok=True)
+        return d / _slug(name)
+
     def save_raw(self, module: str, name: str, content: str) -> Path:
         d = self.raw / _slug(module)
         d.mkdir(exist_ok=True)
