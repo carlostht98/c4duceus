@@ -26,6 +26,12 @@ def _git(root: Path, *args: str, check: bool = True) -> str:
     return p.stdout.strip()
 
 
+def _git_rc(root: Path, *args: str) -> int:
+    """Executa git e devolve só o código de saída (para testes como merge-base --is-ancestor)."""
+    return subprocess.run(["git", "-c", f"safe.directory={root}", "-C", str(root), *args],
+                          capture_output=True, text=True).returncode
+
+
 def _pip_install(target: str, editable: bool) -> bool:
     cmd = [sys.executable, "-m", "pip", "install", "-q", "--upgrade", "--disable-pip-version-check"]
     cmd += ["-e", target] if editable else [target]
@@ -63,8 +69,17 @@ def update() -> int:
             if remote == before:
                 _say(GREEN, "[ok]", f"C4duceus já está na versão mais recente ({old_version}, {before[:7]}).")
                 return 0
-            news = _git(root, "log", "--format=  - %s", f"{before}..{remote}")
-            _git(root, "merge", "--ff-only", "--quiet", f"origin/{branch}")
+            # fast-forward quando é um avanço normal; se o histórico do remoto foi reescrito
+            # (rebase/filter-branch/force push), o ff-only falha e sincronizamos por reset --hard.
+            is_ff = _git_rc(root, "merge-base", "--is-ancestor", before, remote) == 0
+            if is_ff:
+                news = _git(root, "log", "--format=  - %s", f"{before}..{remote}")
+                _git(root, "merge", "--ff-only", "--quiet", f"origin/{branch}")
+            else:
+                _say(YELLOW, "[!]", "o histórico do remoto foi reescrito; sincronizando por reset --hard "
+                                    "(descarta commits locais não enviados; alterações no código já foram checadas acima)")
+                news = _git(root, "log", "--format=  - %s", f"origin/{branch}", "--max-count=10")
+                _git(root, "reset", "--hard", f"origin/{branch}")
         except RuntimeError as e:
             _say(RED, "[x]", f"git falhou: {e}")
             return 1
