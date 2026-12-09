@@ -27,7 +27,7 @@ def _git(root: Path, *args: str, check: bool = True) -> str:
 
 
 def _pip_install(target: str, editable: bool) -> bool:
-    cmd = [sys.executable, "-m", "pip", "install", "-q", "--upgrade"]
+    cmd = [sys.executable, "-m", "pip", "install", "-q", "--upgrade", "--disable-pip-version-check"]
     cmd += ["-e", target] if editable else [target]
     _say(CYAN, "[*]", "atualizando dependências Python...")
     return subprocess.run(cmd).returncode == 0

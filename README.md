@@ -52,6 +52,12 @@ source .venv/bin/activate
 c4duceus doctor
 ```
 
+### Atualizar
+
+```bash
+c4duceus --update      # baixa a versão mais recente do GitHub e reinstala as dependências
+```
+
 Ou com pip: `pip install .` (Python 3.10+). As dependências pip são só bibliotecas Python
 (requests, dnspython, PyYAML, cryptography).
 
