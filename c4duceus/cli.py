@@ -58,7 +58,8 @@ ALL_TOOLS = ["nmap", "masscan", "whois", "subfinder", "amass", "whatweb", "nikto
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="c4duceus", description="Framework modular de recon/enumeração para pentest autorizado")
     p.add_argument("--version", action="version", version=f"c4duceus {__version__}")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p.add_argument("--update", action="store_true", help="atualiza o C4duceus a partir do GitHub")
+    sub = p.add_subparsers(dest="cmd")
 
     s = sub.add_parser("scan", help="executa o pipeline contra um ou mais alvos")
     s.add_argument("target", nargs="?", help="domínio, IP ou CIDR (ex.: exemplo.com.br, 10.0.0.5, 10.0.0.0/28)")
@@ -87,6 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--plugins-dir", default="plugins", help="diretório com módulos extras (.py)")
     s.add_argument("-v", "--verbose", action="store_true")
 
+    sub.add_parser("update", help="atualiza o C4duceus a partir do GitHub (o mesmo que --update)")
     sub.add_parser("modules", help="lista os módulos e fases")
     sub.add_parser("doctor", help="verifica ferramentas externas instaladas")
     i = sub.add_parser("init-scope", help="cria um arquivo de escopo de exemplo")
@@ -215,14 +217,21 @@ def cmd_init_scope(a) -> int:
     return 0
 
 
-COMMANDS = ("scan", "modules", "doctor", "init-scope")
+COMMANDS = ("scan", "modules", "doctor", "init-scope", "update")
 
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     # Atalho: "c4duceus --host alvo ..." equivale a "c4duceus scan --host alvo ..."
+    if "--update" in argv[:1] or argv[:1] == ["update"]:
+        from c4duceus.updater import update
+        return update()
     if argv and argv[0] not in COMMANDS and argv[0] not in ("-h", "--help", "--version"):
         argv.insert(0, "scan")
-    a = build_parser().parse_args(argv)
+    parser = build_parser()
+    a = parser.parse_args(argv)
+    if not a.cmd:
+        parser.print_help()
+        return 0
     return {"scan": cmd_scan, "modules": cmd_modules, "doctor": cmd_doctor,
-            "init-scope": cmd_init_scope}[a.cmd](a)
+            "init-scope": cmd_init_scope, "update": lambda _a: __import__("c4duceus.updater").updater.update()}[a.cmd](a)
