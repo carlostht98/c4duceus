@@ -46,6 +46,23 @@ def write_markdown(ctx: Context, path: Path) -> Path:
         for host, items in techs.items():
             L.append(f"- **{host}**: " + ", ".join(sorted({f"{t['name']} {t['version']}".strip() for t in items})))
         L.append("")
+    disc = ctx.data.get("_discovered_paths") or {}
+    if disc:
+        L += ["## Descoberta de conteúdo", ""]
+        for base, paths in disc.items():
+            L.append(f"- **{base}**: " + ", ".join(f"/{p}" for p in sorted(set(paths))[:60]))
+        L.append("")
+    ws = ctx.data.get("web_scan") or {}
+    if ws:
+        L += ["## Testes web ativos", ""]
+        for base, d in ws.items():
+            t = d.get("tests", {})
+            L.append(f"### {base}")
+            L.append(f"- {len(d.get('pages', []))} páginas, {len(d.get('param_endpoints', []))} endpoints com parâmetro, {d.get('forms', 0)} formulários")
+            for k, lab in (("xss", "XSS refletido"), ("sqli", "SQL injection"), ("open_redirect", "Open redirect")):
+                if t.get(k):
+                    L.append(f"- **{lab}**: " + "; ".join(t[k]))
+            L.append("")
     L += ["## Achados", ""]
     for f in _sorted_findings(ctx):
         where = f"{f.host}:{f.port}" if f.port else f.host

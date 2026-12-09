@@ -80,6 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--skip", help="módulos a pular, separados por vírgula")
     s.add_argument("--offline", action="store_true", help="não consulta NVD/CISA")
     s.add_argument("--wordlist", help="wordlist para descoberta de conteúdo (ffuf)")
+    s.add_argument("--no-web-active", action="store_true", help="desativa a fase de testes web ativos (XSS/SQLi/redirect)")
+    s.add_argument("--crawl-max-pages", type=int, help="limite de páginas no crawler web")
+    s.add_argument("--nuclei-templates", help="caminho de templates do Nuclei (-t)")
     s.add_argument("--use-masscan", action="store_true", help="usa masscan no perfil full")
     s.add_argument("--masscan-rate", type=int, default=1000)
     s.add_argument("--threads", type=int, default=32)
@@ -159,8 +162,9 @@ def cmd_scan(a) -> int:
         "use_masscan": a.use_masscan, "masscan_rate": a.masscan_rate, "threads": a.threads,
         "run_hooks": a.run_hooks, "hooks_dir": a.hooks_dir, "plugins_dir": a.plugins_dir,
         "only_modules": [m.strip() for m in a.only.split(",")] if a.only else None,
-        "skip_modules": [m.strip() for m in a.skip.split(",")] if a.skip else [],
-        "targets": targets,
+        "skip_modules": ([m.strip() for m in a.skip.split(",")] if a.skip else []) + (["web_scan"] if a.no_web_active else []),
+        "targets": targets, "crawl_max_pages": a.crawl_max_pages,
+        "nuclei_templates": a.nuclei_templates,
     }
     ctx = Context(target=label, scope=scope, workspace=ws, options=opts)
     for t in targets:

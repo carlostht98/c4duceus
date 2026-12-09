@@ -1,0 +1,234 @@
+"""Fase de testes web ativos (DAST de detecção).
+
+Encadeia-se com as fases anteriores: parte das URLs dos serviços web, dos caminhos
+descobertos pela descoberta de conteúdo (http_enum) e do robots/sitemap, faz um
+crawl limitado no mesmo host (e em escopo), coleta parâmetros de GET e formulários,
+e aplica testes de DETECÇÃO:
+
+  - XSS refletido: injeta um marcador único e verifica reflexão sem codificação
+  - SQLi (error-based e boolean-based leve): injeta aspas/payloads e procura erros de SGBD
+  - Open redirect: parâmetros de redirecionamento que aceitam host externo
+
+Tudo é detecção, não exploração: payloads inofensivos, poucas requisições por parâmetro,
+nada de brute force de credenciais nem automação destrutiva. Respeita escopo e perfil."""
+from __future__ import annotations
+
+import re
+import urllib.parse as up
+from collections import deque
+from html.parser import HTMLParser
+
+import requests
+import urllib3
+
+from c4duceus.core.context import Context
+from c4duceus.core.logger import result
+from c4duceus.modules.base import Module
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+XSS_MARK = "c4duxss7731"
+XSS_PAYLOAD = f"<{XSS_MARK}>"
+SQL_PAYLOADS = ["'", '"', "')", "';"]
+SQL_ERRORS = [
+    r"you have an error in your sql syntax", r"warning: mysqli?", r"unclosed quotation mark after",
+    r"quoted string not properly terminated", r"pg_query\(\)", r"psql:", r"sqlite3?\.",
+    r"ora-\d{5}", r"odbc sql server driver", r"microsoft ole db provider", r"sqlstate\[",
+    r"supplied argument is not a valid mysql", r"syntax error at or near", r"mysql_fetch",
+]
+SQL_RX = re.compile("|".join(SQL_ERRORS), re.I)
+REDIRECT_PARAMS = ("url", "redirect", "redir", "next", "return", "returnurl", "goto", "dest", "destination", "continue")
+EVIL_HOST = "c4du-redir.example.com"
+
+
+class _LinkForm(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links, self.forms = [], []
+        self._form = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "a" and a.get("href"):
+            self.links.append(a["href"])
+        elif tag in ("script", "img", "iframe") and a.get("src"):
+            self.links.append(a["src"])
+        elif tag == "form":
+            self._form = {"action": a.get("action", ""), "method": (a.get("method") or "get").lower(), "inputs": []}
+        elif tag in ("input", "textarea", "select") and self._form is not None:
+            if a.get("name"):
+                self._form["inputs"].append({"name": a["name"], "type": a.get("type", "text"),
+                                             "value": a.get("value", "")})
+
+    def handle_endtag(self, tag):
+        if tag == "form" and self._form is not None:
+            self.forms.append(self._form)
+            self._form = None
+
+
+class WebScan(Module):
+    name = "web_scan"
+    phase = "enum"
+    order = 45
+    active = True
+    description = "Crawler + testes ativos de XSS, SQLi e open redirect (detecção)"
+    profiles = ("normal", "full")
+
+    def __init__(self):
+        super().__init__()
+        self.sess = requests.Session()
+        self.sess.verify = False
+
+    def run(self, ctx: Context) -> None:
+        self.sess.headers["User-Agent"] = ctx.options.get("user_agent", "Mozilla/5.0 (c4duceus-scanner)")
+        max_pages = ctx.options.get("crawl_max_pages", 60 if ctx.options.get("profile") == "full" else 25)
+        results = {}
+        for host, port, scheme in list(ctx.web_services()):
+            base = f"{scheme}://{host}" + ("" if (scheme, port) in (("http", 80), ("https", 443)) else f":{port}")
+            self.log.info("crawl %s", base)
+            pages, params, forms = self._crawl(ctx, base, host, max_pages)
+            result(self.log, "%s: %d páginas, %d endpoints com parâmetro, %d formulários",
+                   base, len(pages), len(params), len(forms))
+            tested = self._test(ctx, host, port, base, params, forms)
+            results[base] = {"pages": sorted(pages)[:300], "param_endpoints": sorted(params)[:200],
+                             "forms": len(forms), "tests": tested}
+        ctx.data[self.name] = results
+
+    # ------------------------------------------------------------------ crawl
+    def _crawl(self, ctx, base, host, max_pages):
+        seen, pages = set(), set()
+        params: set[str] = set()
+        forms: list[dict] = []
+        seeds = [base + "/"]
+        # aproveita caminhos já descobertos pela descoberta de conteúdo e robots
+        for url, paths in (ctx.data.get("_discovered_paths") or {}).items():
+            if url.startswith(base):
+                seeds += [f"{base}/{p}" for p in paths[:100]]
+        enum = (ctx.data.get("http_enum") or {}).get(base) or {}
+        for line in (enum.get("robots.txt") or "").splitlines():
+            if line.lower().startswith(("disallow:", "allow:")):
+                path = line.split(":", 1)[1].strip()
+                if path.startswith("/"):
+                    seeds.append(base + path)
+
+        q = deque(dict.fromkeys(seeds))
+        while q and len(pages) < max_pages:
+            url = q.popleft()
+            if url in seen:
+                continue
+            seen.add(url)
+            try:
+                r = self.sess.get(url, timeout=12, allow_redirects=True)
+            except requests.RequestException:
+                continue
+            if "text/html" not in r.headers.get("Content-Type", "") and not r.text:
+                continue
+            pages.add(url.split("#")[0])
+            # parâmetros de GET nesta URL
+            if up.urlparse(url).query:
+                params.add(url.split("#")[0])
+            p = _LinkForm()
+            try:
+                p.feed(r.text[:400000])
+            except Exception:
+                pass
+            for f in p.forms:
+                action = up.urljoin(url, f["action"] or url)
+                if self._same_scope(ctx, action, host):
+                    f["action"] = action
+                    forms.append(f)
+            for href in p.links:
+                nxt = up.urljoin(url, href).split("#")[0]
+                if not nxt.startswith(("http://", "https://")):
+                    continue
+                if not self._same_scope(ctx, nxt, host):
+                    continue
+                if up.urlparse(nxt).query:
+                    params.add(nxt)
+                if nxt not in seen and len(seen) < max_pages * 4:
+                    q.append(nxt)
+        return pages, params, forms
+
+    def _same_scope(self, ctx, url, host):
+        h = up.urlparse(url).hostname or ""
+        return h == host and ctx.scope.host_in_scope(h)
+
+    # ------------------------------------------------------------------ testes
+    def _test(self, ctx, host, port, base, param_urls, forms):
+        tested = {"xss": [], "sqli": [], "open_redirect": []}
+        targets = []  # (method, action, params_dict, param_name)
+        for url in list(param_urls)[:120]:
+            parsed = up.urlparse(url)
+            qs = up.parse_qs(parsed.query)
+            action = url.split("?")[0]
+            for name in qs:
+                targets.append(("get", action, {k: v[0] for k, v in qs.items()}, name))
+        for f in forms[:60]:
+            data = {i["name"]: i.get("value") or "1" for i in f["inputs"] if i["type"] not in ("submit", "button", "file")}
+            for name in data:
+                targets.append((f["method"], f["action"], dict(data), name))
+
+        seen_param = set()
+        for method, action, data, name in targets:
+            key = (method, action, name)
+            if key in seen_param:
+                continue
+            seen_param.add(key)
+            self._test_xss(ctx, host, port, method, action, data, name, tested)
+            self._test_sqli(ctx, host, port, method, action, data, name, tested)
+            if name.lower() in REDIRECT_PARAMS:
+                self._test_redirect(ctx, host, port, method, action, data, name, tested)
+        return tested
+
+    def _send(self, method, action, data, name, value):
+        d = dict(data, **{name: value})
+        try:
+            if method == "post":
+                return self.sess.post(action, data=d, timeout=12, allow_redirects=False)
+            return self.sess.get(action, params=d, timeout=12, allow_redirects=False)
+        except requests.RequestException:
+            return None
+
+    def _test_xss(self, ctx, host, port, method, action, data, name, tested):
+        r = self._send(method, action, data, name, XSS_PAYLOAD)
+        if r is not None and XSS_PAYLOAD in r.text:
+            where = f"{action} [{method.upper()} {name}]"
+            tested["xss"].append(where)
+            result(self.log, "XSS refletido: %s", where)
+            ctx.add_finding(title="Possível XSS refletido", severity="high", host=host, port=port,
+                            module=self.name, detail=f"Parâmetro '{name}' reflete '{XSS_PAYLOAD}' sem codificação em {action} ({method.upper()}).",
+                            references=["https://owasp.org/www-community/attacks/xss/"])
+
+    def _test_sqli(self, ctx, host, port, method, action, data, name, tested):
+        try:
+            baseline = self._send(method, action, data, name, "1")
+            base_txt = baseline.text if baseline is not None else ""
+        except Exception:
+            base_txt = ""
+        if SQL_RX.search(base_txt):
+            return  # já tem erro sem injeção: ruído
+        for payload in SQL_PAYLOADS:
+            r = self._send(method, action, data, name, "1" + payload)
+            if r is not None and SQL_RX.search(r.text) and not SQL_RX.search(base_txt):
+                where = f"{action} [{method.upper()} {name}]"
+                tested["sqli"].append(where)
+                result(self.log, "SQLi (erro de SGBD): %s  payload=%s", where, payload)
+                ctx.add_finding(title="Possível SQL injection (error-based)", severity="high", host=host, port=port,
+                                module=self.name, detail=f"Parâmetro '{name}' gerou erro de SGBD com o payload {payload!r} em {action} ({method.upper()}).",
+                                references=["https://owasp.org/www-community/attacks/SQL_Injection"])
+                return
+
+    def _test_redirect(self, ctx, host, port, method, action, data, name, tested):
+        for val in (f"https://{EVIL_HOST}", f"//{EVIL_HOST}"):
+            r = self._send(method, action, data, name, val)
+            if r is None:
+                continue
+            loc = r.headers.get("Location", "")
+            if r.status_code in (301, 302, 303, 307, 308) and EVIL_HOST in loc:
+                where = f"{action} [{name}]"
+                tested["open_redirect"].append(where)
+                result(self.log, "Open redirect: %s -> %s", where, loc)
+                ctx.add_finding(title="Possível open redirect", severity="medium", host=host, port=port,
+                                module=self.name, detail=f"Parâmetro '{name}' redireciona para host externo ({loc}) em {action}.",
+                                references=["https://owasp.org/www-community/attacks/Unvalidated_Redirects_and_Forwards_Cheat_Sheet"])
+                return

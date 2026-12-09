@@ -75,6 +75,7 @@ if [[ "${1:-}" == "--tools" ]]; then
   if command -v go >/dev/null; then
     add_step "go: subfinder" "command -v subfinder >/dev/null || go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"
     add_step "go: amass"     "command -v amass >/dev/null || go install github.com/owasp-amass/amass/v4/...@master"
+    add_step "go: nuclei"    "command -v nuclei >/dev/null || go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"
   else
     echo -e "${YELLOW}[!]${NC} Go não encontrado: subfinder/amass serão pulados (apt install golang ou https://go.dev/dl)"
   fi

@@ -77,13 +77,39 @@ class PortScan(Module):
         else:
             cmd += PROFILE_ARGS.get(profile, PROFILE_ARGS["normal"])
         if profile != "quick":
-            cmd += ["-sC"]      # scripts NSE padrão (categoria 'default', não intrusivos)
+            # scripts padrão (default) + vulners: correlação de CVEs por versão feita pelo próprio nmap
+            scripts = "default,vulners" if profile == "normal" else "default,vulners,vuln"
+            cmd += ["--script", scripts, "--script-args", "mincvss=0.0"]
         cmd.append(ip)
         self.log.info("nmap em %s (%s)", ip, "portas do masscan" if ports else profile)
         r = run_tool(cmd, timeout=ctx.options.get("scan_timeout", 3600), on_line=self._nmap_line(ip))
         ctx.workspace.save_raw(self.name, f"nmap_{ip}.txt", r.stdout)
         xml = xml_path.read_text(encoding="utf-8", errors="replace") if xml_path.exists() else ""
-        return parse_nmap_xml(xml).get(ip, {})
+        ports = parse_nmap_xml(xml).get(ip, {})
+        self._vuln_findings(ctx, ip, ports)
+        return ports
+
+    def _vuln_findings(self, ctx, ip, ports):
+        host = next((h for h, d in ctx.hosts.items() if ip in d.get("ips", [])), ip)
+        cve_rx = re.compile(r"(CVE-\d{4}-\d+)\s+([\d.]+)")
+        for port, svc in ports.items():
+            for sid, out in (svc.get("scripts") or {}).items():
+                if sid not in ("vulners", "vuln") and "vuln" not in sid:
+                    continue
+                cves = {}
+                for m in cve_rx.finditer(out or ""):
+                    cves[m.group(1)] = max(cves.get(m.group(1), 0.0), float(m.group(2)))
+                if not cves:
+                    continue
+                top = sorted(cves.items(), key=lambda kv: kv[1], reverse=True)
+                worst = top[0][1]
+                sev = "critical" if worst >= 9 else "high" if worst >= 7 else "medium" if worst >= 4 else "low"
+                prod = f"{svc.get('product', '')} {svc.get('version', '')}".strip() or svc.get("service", "")
+                result(self.log, "nmap vulners %s:%s %s -> %d CVEs (máx CVSS %.1f)", host, port, prod, len(cves), worst)
+                ctx.add_finding(title=f"{prod or 'serviço'}: {len(cves)} CVE(s) pelo nmap (vulners)",
+                                severity=sev, host=host, port=port, module=self.name,
+                                detail="; ".join(f"{c} (CVSS {v})" for c, v in top[:8]) + ". Correlação por versão: validar.",
+                                references=[f"https://nvd.nist.gov/vuln/detail/{c}" for c, _ in top[:6]])
 
     def _nmap_line(self, ip):
         rx = re.compile(r"^(\d+)/(tcp|udp)\s+open\s+(\S+)\s*(.*)$")

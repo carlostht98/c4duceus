@@ -80,6 +80,13 @@ class Fingerprint(Module):
                 cpe = [f"cpe:2.3:a:{vendor}:{product}:{version}"] if vendor and version else []
                 inventory.setdefault(host, []).append(
                     {"name": name, "version": version, "port": port, "source": f"http:{src}", "cpe": cpe})
+        for host in list(inventory):
+            seen, uniq = set(), []
+            for t in inventory[host]:
+                key = (t["name"], t.get("version", ""))
+                if key not in seen:
+                    seen.add(key); uniq.append(t)
+            inventory[host] = uniq
         for host, items in inventory.items():
             techs = sorted({f"{t['name']} {t['version']}".strip() for t in items})
             result(self.log, "%s: %s", host, ", ".join(techs))

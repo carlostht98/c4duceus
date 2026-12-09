@@ -76,3 +76,33 @@ def result(logger: logging.Logger, msg: str, *args) -> None:
 
 def finding(logger: logging.Logger, severity: str, msg: str, *args) -> None:
     logger.log(FINDING, msg, *args, extra={"severity": severity})
+
+
+# ----------------------------------------------------------------- visual helpers
+def _c(code: str, text: str) -> str:
+    return f"\033[{code}m{text}\033[0m" if sys.stderr.isatty() else text
+
+
+def phase_banner(phase: str, name: str, desc: str, missing: list[str] | None = None) -> None:
+    """Cabeçalho visual de uma fase no terminal."""
+    line = "\u2501" * 64
+    title = f" {phase.upper():<9} \u2502 {name}"
+    print(f"\n{_c('36', line)}", file=sys.stderr)
+    print(_c('1;36', title), file=sys.stderr)
+    if desc:
+        print(_c('90', f"           {desc}"), file=sys.stderr)
+    if missing:
+        print(_c('33', f"           ferramentas ausentes: {', '.join(missing)}"), file=sys.stderr)
+    print(_c('36', line), file=sys.stderr)
+
+
+def summary_table(rows: list[tuple[str, str]], title: str) -> None:
+    """Pequena tabela de resumo no final da execução."""
+    print(f"\n{_c('1;36', title)}", file=sys.stderr)
+    for k, v in rows:
+        print(f"  {_c('36', k + ':'):<28} {v}", file=sys.stderr)
+
+
+def sev_counts_line(counts: dict) -> str:
+    order = [("critical", "35"), ("high", "31"), ("medium", "33"), ("low", "36"), ("info", "37")]
+    return "  ".join(_c(c, f"{s}={counts.get(s, 0)}") for s, c in order)

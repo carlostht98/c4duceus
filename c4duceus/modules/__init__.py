@@ -11,13 +11,15 @@ from c4duceus.modules.host_discovery import HostDiscovery
 from c4duceus.modules.portscan import PortScan
 from c4duceus.modules.http_enum import HttpEnum
 from c4duceus.modules.service_enum import ServiceEnum
+from c4duceus.modules.web_scan import WebScan
+from c4duceus.modules.nuclei_scan import NucleiScan
 from c4duceus.modules.fingerprint import Fingerprint
 from c4duceus.modules.cve_correlate import CveCorrelate
 from c4duceus.modules.hooks import UserHooks
 
 ALL_MODULES: list[type[Module]] = [
-    PassiveRecon, HostDiscovery, PortScan, ServiceEnum, HttpEnum,
-    Fingerprint, CveCorrelate, UserHooks,
+    PassiveRecon, HostDiscovery, PortScan, ServiceEnum, HttpEnum, WebScan,
+    Fingerprint, NucleiScan, CveCorrelate, UserHooks,
 ]
 
 

@@ -35,3 +35,6 @@ version = { attr = "c4duceus.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["c4duceus*"]
+
+[tool.setuptools.package-data]
+c4duceus = ["data/*.txt"]

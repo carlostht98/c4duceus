@@ -29,13 +29,16 @@ com relatórios em JSON, Markdown e HTML.
 |---|---|---|---|
 | Reconhecimento | `recon_passive` | WHOIS/RDAP, registros DNS, SPF/DMARC, subdomínios via Certificate Transparency | whois, subfinder, amass |
 | Descoberta | `host_discovery` | Hosts ativos no escopo | nmap (fallback TCP em Python) |
-| Varredura | `portscan` | Portas TCP + detecção de serviço/versão (top 100 / top 1000 / todas) | nmap, masscan (fallback em Python) |
+| Varredura | `portscan` | Portas TCP + detecção de serviço/versão + CVEs por versão (nmap `vulners`/`vuln`) | nmap, masscan (fallback em Python) |
 | Enumeração | `service_enum` | Checagens por serviço: SMB (signing, SMBv1), SSH, FTP anônimo, AXFR de DNS, Redis/MongoDB/Elasticsearch/Memcached/Docker API sem autenticação, RDP, LDAP, SQL... | nmap NSE (safe), enum4linux-ng, ssh-audit |
-| Enumeração web | `http_enum` | Título, headers de segurança, cookies, TLS (versão, expiração, SANs), robots/sitemap, arquivos sensíveis expostos (.git, .env, actuator...) | whatweb, nikto (tuning informativo), ffuf |
+| Enumeração web | `http_enum` | Título, headers de segurança, cookies, TLS, robots/sitemap, arquivos sensíveis (.git, .env, actuator...) e **descoberta de conteúdo** (diretórios/arquivos) | whatweb, nikto, ffuf/gobuster (ou fallback em Python) |
+| Web ativo | `web_scan` | Crawler que descobre páginas, parâmetros e formulários e testa **XSS refletido, SQLi (error-based) e open redirect** (detecção) | — |
 | Análise | `fingerprint` | Inventário de tecnologias e versões (nmap + assinaturas HTTP) | |
+| Análise | `nuclei` | Scanner de vulnerabilidades/exposições com os templates do Nuclei (alimentado pelas URLs e caminhos descobertos) | nuclei |
 | Análise | `cve_correlate` | Correlação de versões com CVEs (NVD 2.0) e destaque das exploradas ativamente (CISA KEV) | |
 | Integração | `hooks` | Roda seus próprios scripts com o resultado (`--run-hooks`) | o que você quiser |
 
+- **As fases se encadeiam:** o recon alimenta a descoberta de hosts; as portas abertas alimentam a enumeração por serviço e web; os caminhos descobertos e o robots alimentam o crawler e o Nuclei; as versões detectadas alimentam a correlação de CVEs. Cada fase usa o resultado da anterior.
 - **Degrada graciosamente:** nenhuma ferramenta externa é obrigatória. Sem nmap, por exemplo, o C4duceus usa um scanner TCP com captura de banner.
 - **Controle de escopo de verdade:** todo subdomínio ou host descoberto (crt.sh, SANs de certificados, etc.) é filtrado pelo escopo antes de receber qualquer tráfego ativo.
 - **Workspaces** por alvo com estado incremental (`state.json`), saídas brutas de cada ferramenta (`raw/`), log e relatórios.
@@ -72,6 +75,7 @@ fallbacks em Python para o que faltar. Elas **não** são instaladas pelo pip; o
 | nmap, masscan, whois, whatweb, nikto, ffuf, gobuster | `sudo apt install nmap masscan whois whatweb nikto ffuf gobuster` (Kali/Debian/Ubuntu) ou `brew install ...` |
 | subfinder | `go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest` |
 | amass | `go install github.com/owasp-amass/amass/v4/...@master` |
+| nuclei | `go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest` (depois `nuclei -update-templates`) |
 | ssh-audit | `pip install ssh-audit` |
 | enum4linux-ng | `sudo apt install enum4linux-ng` (Kali) ou `pip install git+https://github.com/cddmp/enum4linux-ng` (não está no PyPI) |
 

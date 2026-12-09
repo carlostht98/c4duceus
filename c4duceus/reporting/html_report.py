@@ -194,6 +194,28 @@ def render(ctx: Context) -> str:
     web_html = _table(["URL", "Status", "Título", "Servidor", "TLS", "Headers ausentes", "Caminhos"], wrows,
                       "Nenhum serviço web enumerado.")
 
+    # ---------------- descoberta de conteúdo
+    disc = ctx.data.get("_discovered_paths") or {}
+    disc_rows = []
+    for base, paths in disc.items():
+        uniq = sorted(set(paths))
+        disc_rows.append((f'<a class="mono" href="{e(base)}" target="_blank" rel="noopener">{e(base)}</a>',
+                          '<div class="chips mono">' + "".join(f'<span>/{e(x)}</span>' for x in uniq[:120]) + '</div>'))
+    disc_html = _table(["Base", "Caminhos encontrados"], disc_rows, "Nenhum caminho descoberto (ou perfil quick).")
+
+    # ---------------- testes web ativos
+    ws = ctx.data.get("web_scan") or {}
+    wa_cards = ""
+    for base, d in ws.items():
+        t = d.get("tests", {})
+        def _lst(items):
+            return ("<ul>" + "".join(f'<li class="mono">{e(x)}</li>' for x in items) + "</ul>") if items else '<span class="mut">nenhum</span>'
+        wa_cards += f"""<div class="card host"><h3>{e(base)}</h3>
+<p class="mut">{len(d.get('pages', []))} páginas rastreadas · {len(d.get('param_endpoints', []))} endpoints com parâmetro · {d.get('forms', 0)} formulários</p>
+<div class="grid g2"><div><b>XSS refletido</b>{_lst(t.get('xss', []))}<b>Open redirect</b>{_lst(t.get('open_redirect', []))}</div>
+<div><b>SQL injection</b>{_lst(t.get('sqli', []))}</div></div></div>"""
+    wa_html = wa_cards or '<p class="empty">Fase de testes web ativos não executada (perfil quick ou sem serviço web).</p>'
+
     # ---------------- 6. tecnologias
     tech_html = "".join(
         f'<div class="card host"><h3>{e(host)}</h3><div class="chips">'
@@ -251,6 +273,9 @@ def render(ctx: Context) -> str:
     sections = [("resumo", "Resumo", resumo, None), ("escopo", "Escopo e autorização", escopo, None),
                 ("achados", "Achados", achados, len(findings)), ("hosts", "Hosts e portas", hosts_html, n_ports),
                 ("web", "Serviços web", web_html, len(web)),
+                ("content", "Descoberta de conteúdo", disc_html, sum(len(set(v)) for v in disc.values()) or None),
+                ("webactive", "Testes web ativos", wa_html,
+                 sum(len(d.get("tests", {}).get(k, [])) for d in ws.values() for k in ("xss", "sqli", "open_redirect")) or None),
                 ("tech", "Tecnologias", tech_html, sum(len(v) for v in techs.values())),
                 ("cves", "Vulnerabilidades conhecidas", cve_html, n_cves),
                 ("recon", "Reconhecimento", recon_html, None), ("exec", "Execução", exec_html, None)]

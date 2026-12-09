@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 import requests
 import urllib3
+from concurrent.futures import ThreadPoolExecutor
 
 from c4duceus.core.context import Context
 from c4duceus.core.logger import result
@@ -17,6 +18,16 @@ from c4duceus.core.runner import have, run_tool
 from c4duceus.modules.base import Module
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
+def default_wordlist() -> str:
+    """Wordlist de caminhos comum empacotada com o C4duceus."""
+    try:
+        from importlib.resources import files
+        return str(files("c4duceus").joinpath("data/wordlist-common.txt"))
+    except Exception:
+        import os
+        return os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "wordlist-common.txt")
 
 SECURITY_HEADERS = {
     "strict-transport-security": "low",
@@ -193,7 +204,6 @@ class HttpEnum(Module):
         if have("whatweb"):
             def ww(line):
                 if line.startswith("http"):
-                    # "http://x [200 OK] Apache[2.4], Country[...], ..." -> só os plugins úteis
                     plugins = re.findall(r"(\w[\w .-]*)\[([^\]]+)\]", line.split("]", 1)[-1])
                     keep = [f"{n.strip()} {v}" for n, v in plugins
                             if n.strip() not in ("Country", "IP", "Title", "UncommonHeaders", "HTTPServer")]
@@ -202,36 +212,91 @@ class HttpEnum(Module):
             r = run_tool(["whatweb", "--color=never", "-a", "1", url], timeout=120, on_line=ww)
             ctx.workspace.save_raw(self.name, f"whatweb_{safe}.txt", r.stdout)
             ext["whatweb"] = r.stdout.strip()[:2000]
-        if have("nikto") and ctx.options.get("profile") == "full":
+        # nikto roda nos perfis normal e full (antes só no full, por isso não aparecia)
+        if have("nikto") and ctx.options.get("profile") in ("normal", "full"):
             noise = ("Target IP", "Target Hostname", "Target Port", "Start Time", "End Time", "host(s) tested",
                      "Server:", "requests:", "No CGI Directories", "Scan terminated", "SSL Info", "Ciphers",
                      "Issuer", "Subject", "Root page")
 
             def nk(line):
                 if line.startswith("+ ") and not any(n in line for n in noise):
-                    result(self.log, "nikto %s: %s", url, line[2:][:180])
-            # Tuning restrito a checagens de informação/configuração (sem injeção/DoS)
-            r = run_tool(["nikto", "-h", url, "-Tuning", "b23", "-nointeractive", "-maxtime", "600s"],
-                         timeout=700, on_line=nk)
+                    text = line[2:].strip()
+                    result(self.log, "nikto %s: %s", url, text[:180])
+                    ext.setdefault("nikto_findings", []).append(text)
+            maxtime = "900s" if ctx.options.get("profile") == "full" else "300s"
+            r = run_tool(["nikto", "-h", url, "-Tuning", "b2378", "-nointeractive", "-maxtime", maxtime],
+                         timeout=int(maxtime[:-1]) + 60, on_line=nk)
             ctx.workspace.save_raw(self.name, f"nikto_{safe}.txt", r.stdout)
-            ext["nikto"] = "ver raw/http_enum"
-        wordlist = ctx.options.get("wordlist")
-        if wordlist and have("ffuf"):
+            for text in ext.get("nikto_findings", [])[:40]:
+                ctx.add_finding(title=f"nikto: {text[:90]}", severity="info", host=host, port=port,
+                                module=self.name, detail=text)
+        # descoberta de conteúdo: roda por padrão (wordlist embutida se o usuário não passar uma)
+        if ctx.options.get("profile") != "quick":
+            ext["content_discovery"] = self._content_discovery(ctx, url, host, port, safe)
+        return ext
+
+    def _content_discovery(self, ctx, url, host, port, safe):
+        wordlist = ctx.options.get("wordlist") or default_wordlist()
+        found = []
+        if have("ffuf"):
             def ff(line):
                 if line and " " not in line.strip():
                     result(self.log, "conteúdo: %s/%s", url, line.strip())
-            r = run_tool(["ffuf", "-u", url + "/FUZZ", "-w", wordlist, "-mc", "200,204,301,302,401,403",
+                    found.append(line.strip())
+            r = run_tool(["ffuf", "-u", url + "/FUZZ", "-w", wordlist, "-mc", "200,204,301,302,307,401,403",
                           "-rate", str(ctx.options.get("http_rate", 50)), "-s", "-noninteractive"],
                          timeout=1800, on_line=ff)
             ctx.workspace.save_raw(self.name, f"ffuf_{safe}.txt", r.stdout)
-            ext["content_discovery"] = r.stdout.splitlines()[:500]
-        elif wordlist and have("gobuster"):
+        elif have("gobuster"):
             def gb(line):
-                m = re.match(r"^(/\S*)\s+\(Status: (\d+)\)", line)
+                m = re.match(r"^(/\S*)\s+\(Status:\s*(\d+)\)", line)
                 if m:
                     result(self.log, "conteúdo: %s%s [%s]", url, m.group(1), m.group(2))
+                    found.append(f"{m.group(1)} [{m.group(2)}]")
             r = run_tool(["gobuster", "dir", "-u", url, "-w", wordlist, "-q", "--no-color", "-k",
-                          "-t", "10"], timeout=1800, on_line=gb)
+                          "-t", "10", "-s", "200,204,301,302,307,401,403", "-b", ""],
+                         timeout=1800, on_line=gb)
             ctx.workspace.save_raw(self.name, f"gobuster_{safe}.txt", r.stdout)
-            ext["content_discovery"] = r.stdout.splitlines()[:500]
-        return ext
+        else:
+            found = self._builtin_dirbrute(ctx, url, wordlist)
+            ctx.workspace.save_raw(self.name, f"dirbrute_{safe}.txt", "\n".join(found))
+        if found:
+            ctx.data.setdefault("_discovered_paths", {}).setdefault(url, []).extend(
+                p.split()[0].lstrip("/") for p in found)
+        return found
+
+    def _builtin_dirbrute(self, ctx, url, wordlist_path):
+        """Força bruta de diretórios em Python quando não há ffuf/gobuster.
+        Compara contra uma resposta de baseline para evitar falsos positivos (soft-404)."""
+        try:
+            words = [w.strip() for w in open(wordlist_path, encoding="utf-8") if w.strip()]
+        except OSError:
+            return []
+        sess = requests.Session()
+        sess.headers["User-Agent"] = ctx.options.get("user_agent", "Mozilla/5.0 (c4duceus-scanner)")
+        sess.verify = False
+        try:
+            base = sess.get(url + "/c4du-nope-837af2", timeout=10, allow_redirects=False)
+            base_len, base_code = len(base.content), base.status_code
+        except requests.RequestException:
+            base_len, base_code = -1, 404
+        found = []
+
+        def probe(word):
+            try:
+                r = sess.get(f"{url}/{word}", timeout=8, allow_redirects=False)
+            except requests.RequestException:
+                return None
+            if r.status_code in (200, 204, 301, 302, 307, 401, 403):
+                if r.status_code == base_code and abs(len(r.content) - base_len) < 48:
+                    return None
+                return word, r.status_code, len(r.content)
+            return None
+
+        with ThreadPoolExecutor(max_workers=ctx.options.get("threads", 20)) as ex:
+            for res in ex.map(probe, words):
+                if res:
+                    word, code, length = res
+                    result(self.log, "conteúdo: %s/%s [%s, %d bytes]", url, word, code, length)
+                    found.append(f"{word} [{code}]")
+        return found
