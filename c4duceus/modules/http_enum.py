@@ -1,0 +1,204 @@
+"""Fase 4a - Enumeração HTTP/HTTPS: título, cabeçalhos, cabeçalhos de segurança,
+certificado TLS, robots/sitemap, caminhos comuns expostos, e ferramentas opcionais
+(whatweb, nikto em modo não intrusivo, ffuf/gobuster com wordlist do usuário)."""
+from __future__ import annotations
+
+import re
+import socket
+import ssl
+from datetime import datetime, timezone
+
+import requests
+import urllib3
+
+from c4duceus.core.context import Context
+from c4duceus.core.runner import have, run_tool
+from c4duceus.modules.base import Module
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+SECURITY_HEADERS = {
+    "strict-transport-security": "low",
+    "content-security-policy": "low",
+    "x-frame-options": "info",
+    "x-content-type-options": "info",
+    "referrer-policy": "info",
+    "permissions-policy": "info",
+}
+# Arquivos/rotas comumente expostos por descuido. Só GET, sem parâmetros.
+INTERESTING_PATHS = [
+    "/.git/HEAD", "/.env", "/.DS_Store", "/server-status", "/phpinfo.php",
+    "/.well-known/security.txt", "/swagger.json", "/openapi.json", "/api/swagger-ui.html",
+    "/actuator/health", "/actuator/env", "/admin/", "/wp-login.php", "/backup.zip",
+    "/web.config", "/crossdomain.xml", "/.svn/entries",
+]
+SENSITIVE = {"/.git/HEAD": ("high", "ref:"), "/.env": ("high", "="), "/.svn/entries": ("medium", ""),
+             "/actuator/env": ("high", "propert"), "/phpinfo.php": ("medium", "phpinfo"),
+             "/server-status": ("low", "Apache"), "/backup.zip": ("high", ""),
+             "/.DS_Store": ("low", "")}
+
+
+class HttpEnum(Module):
+    name = "http_enum"
+    phase = "enum"
+    order = 40
+    active = True
+    description = "Enumeração de serviços web (headers, TLS, caminhos expostos, whatweb/nikto)"
+    optional_tools = ("whatweb", "nikto", "ffuf", "gobuster")
+
+    def run(self, ctx: Context) -> None:
+        results = {}
+        sess = requests.Session()
+        sess.headers["User-Agent"] = ctx.options.get("user_agent", "Mozilla/5.0 (c4duceus-scanner)")
+        sess.verify = False
+        for host, port, scheme in list(ctx.web_services()):
+            url = f"{scheme}://{host}" + ("" if (scheme, port) in (("http", 80), ("https", 443)) else f":{port}")
+            self.log.info("HTTP enum: %s", url)
+            info = self._probe(sess, url)
+            if info is None:
+                continue
+            if scheme == "https":
+                info["tls"] = self._tls_info(host, port)
+                self._tls_findings(ctx, host, port, info["tls"])
+            self._header_findings(ctx, host, port, info)
+            if ctx.options.get("profile") != "quick":
+                info["exposed_paths"] = self._paths(ctx, sess, url, host, port)
+            info["external"] = self._external(ctx, url, host, port)
+            results[url] = info
+        ctx.data[self.name] = results
+
+    # ------------------------------------------------------------------
+    def _probe(self, sess, url):
+        try:
+            r = sess.get(url, timeout=15, allow_redirects=True)
+        except requests.RequestException as e:
+            self.log.debug("falha em %s: %s", url, e)
+            return None
+        m = re.search(r"<title[^>]*>(.*?)</title>", r.text[:20000], re.I | re.S)
+        info = {
+            "final_url": r.url,
+            "status": r.status_code,
+            "title": (m.group(1).strip()[:200] if m else ""),
+            "headers": dict(r.headers),
+            "redirects": [h.url for h in r.history],
+            "body_sample": r.text[:5000],
+            "cookies": [{"name": c.name, "secure": c.secure,
+                         "httponly": c.has_nonstandard_attr("HttpOnly") or c.has_nonstandard_attr("httponly")}
+                        for c in r.cookies],
+        }
+        for robots in ("/robots.txt", "/sitemap.xml"):
+            try:
+                rr = sess.get(url + robots, timeout=10)
+                if rr.status_code == 200 and len(rr.text) < 200000:
+                    info[robots.strip("/")] = rr.text[:3000]
+            except requests.RequestException:
+                pass
+        return info
+
+    def _header_findings(self, ctx, host, port, info):
+        hdrs = {k.lower(): v for k, v in info["headers"].items()}
+        missing = [h for h in SECURITY_HEADERS if h not in hdrs]
+        if not info["final_url"].startswith("https") and "strict-transport-security" in missing:
+            missing.remove("strict-transport-security")
+        if missing:
+            sev = "low" if any(SECURITY_HEADERS[h] == "low" for h in missing) else "info"
+            ctx.add_finding(title="Cabeçalhos de segurança ausentes", severity=sev, host=host, port=port,
+                            module=self.name, detail=", ".join(missing),
+                            references=["https://owasp.org/www-project-secure-headers/"])
+        for h in ("server", "x-powered-by", "x-aspnet-version"):
+            if h in hdrs and re.search(r"\d", hdrs[h]):
+                ctx.add_finding(title=f"Divulgação de versão no cabeçalho {h}", severity="info",
+                                host=host, port=port, module=self.name, detail=hdrs[h])
+        for c in info["cookies"]:
+            if info["final_url"].startswith("https") and not c["secure"]:
+                ctx.add_finding(title="Cookie sem flag Secure", severity="low", host=host, port=port,
+                                module=self.name, detail=c["name"])
+
+    def _tls_info(self, host, port):
+        try:
+            ctx_ssl = ssl.create_default_context()
+            ctx_ssl.check_hostname = False
+            ctx_ssl.verify_mode = ssl.CERT_NONE
+            with socket.create_connection((host, port), timeout=10) as raw:
+                with ctx_ssl.wrap_socket(raw, server_hostname=host) as s:
+                    der = s.getpeercert(binary_form=True)
+                    proto = s.version()
+                    cipher = s.cipher()
+            info = {"protocol": proto, "cipher": cipher[0] if cipher else None}
+            try:
+                from cryptography import x509
+                cert = x509.load_der_x509_certificate(der)
+                info.update(subject=cert.subject.rfc4514_string(), issuer=cert.issuer.rfc4514_string(),
+                            not_after=cert.not_valid_after_utc.isoformat(),
+                            self_signed=cert.subject == cert.issuer)
+                try:
+                    san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+                    info["san"] = san.value.get_values_for_type(x509.DNSName)[:100]
+                except x509.ExtensionNotFound:
+                    info["san"] = []
+            except ImportError:
+                pass
+            return info
+        except (OSError, ssl.SSLError) as e:
+            return {"error": str(e)}
+
+    def _tls_findings(self, ctx, host, port, tls):
+        if tls.get("protocol") in ("TLSv1", "TLSv1.1", "SSLv3"):
+            ctx.add_finding(title=f"Protocolo TLS obsoleto ({tls['protocol']})", severity="medium",
+                            host=host, port=port, module=self.name)
+        na = tls.get("not_after")
+        if na and datetime.fromisoformat(na) < datetime.now(timezone.utc):
+            ctx.add_finding(title="Certificado TLS expirado", severity="medium", host=host, port=port,
+                            module=self.name, detail=na)
+        if tls.get("self_signed"):
+            ctx.add_finding(title="Certificado autoassinado", severity="low", host=host, port=port,
+                            module=self.name)
+        # SANs podem revelar novos hosts — só entram se estiverem no escopo
+        for name in tls.get("san", []):
+            if "*" not in name:
+                from c4duceus.core.scope import resolve
+                ctx.add_host(name.lower(), resolve(name), source="tls-san")
+
+    def _paths(self, ctx, sess, url, host, port):
+        found = []
+        try:
+            baseline = sess.get(url + "/c4duceus-404-check-a8f3", timeout=10, allow_redirects=False)
+            base_len = len(baseline.content)
+        except requests.RequestException:
+            base_len = -1
+        for path in INTERESTING_PATHS:
+            try:
+                r = sess.get(url + path, timeout=10, allow_redirects=False)
+            except requests.RequestException:
+                continue
+            if r.status_code == 200 and abs(len(r.content) - base_len) > 32:
+                found.append({"path": path, "status": r.status_code, "length": len(r.content)})
+                if path in SENSITIVE:
+                    sev, marker = SENSITIVE[path]
+                    if not marker or marker.lower() in r.text[:4000].lower():
+                        ctx.add_finding(title=f"Arquivo/rota sensível exposto: {path}", severity=sev,
+                                        host=host, port=port, module=self.name, detail=url + path)
+            elif r.status_code in (401, 403):
+                found.append({"path": path, "status": r.status_code})
+        return found
+
+    def _external(self, ctx, url, host, port):
+        ext = {}
+        safe = url.replace("://", "_").replace(":", "_").replace("/", "_")
+        if have("whatweb"):
+            r = run_tool(["whatweb", "--color=never", "-a", "1", url], timeout=120)
+            ctx.workspace.save_raw(self.name, f"whatweb_{safe}.txt", r.stdout)
+            ext["whatweb"] = r.stdout.strip()[:2000]
+        if have("nikto") and ctx.options.get("profile") == "full":
+            # Tuning restrito a checagens de informação/configuração (sem injeção/DoS)
+            r = run_tool(["nikto", "-h", url, "-Tuning", "b23", "-nointeractive", "-maxtime", "600s"],
+                         timeout=700)
+            ctx.workspace.save_raw(self.name, f"nikto_{safe}.txt", r.stdout)
+            ext["nikto"] = "ver raw/http_enum"
+        wordlist = ctx.options.get("wordlist")
+        if wordlist and have("ffuf"):
+            r = run_tool(["ffuf", "-u", url + "/FUZZ", "-w", wordlist, "-mc", "200,204,301,302,401,403",
+                          "-rate", str(ctx.options.get("http_rate", 50)), "-s"], timeout=1800)
+            ctx.workspace.save_raw(self.name, f"ffuf_{safe}.txt", r.stdout)
+            ext["content_discovery"] = r.stdout.splitlines()[:500]
+        return ext

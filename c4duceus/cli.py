@@ -1,0 +1,205 @@
+"""Interface de linha de comando do C4duceus."""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import yaml
+
+from c4duceus import __version__
+from c4duceus.core.context import Context
+from c4duceus.core.logger import setup_logging
+from c4duceus.core.runner import have
+from c4duceus.core.scope import Scope, ScopeError, classify_target, resolve
+from c4duceus.core.workspace import Workspace
+
+BANNER = rf"""
+   ________ __      __
+  / ____/ // / ____/ /_  __________  __  _______
+ / /   / // /_/ __  / / / / ___/ _ \/ / / / ___/
+/ /___/__  __/ /_/ / /_/ / /__/  __/ /_/ (__  )
+\____/  /_/  \__,_/\__,_/\___/\___/\__,_/____/   v{__version__}
+        recon & enumeração para pentest autorizado · by Cadu
+"""
+
+DISCLAIMER = """\
+AVISO LEGAL: o C4duceus só deve ser usado contra sistemas que você possui ou para os
+quais tem AUTORIZAÇÃO POR ESCRITO de testar. Varrer sistemas de terceiros sem
+permissão é crime em muitos países (no Brasil, art. 154-A do Código Penal). Os
+autores não se responsabilizam por uso indevido."""
+
+SCOPE_TEMPLATE = """\
+# Arquivo de escopo do C4duceus. Sem 'authorization.confirmed: true' nada é executado.
+authorization:
+  confirmed: false            # mude para true SOMENTE com autorização por escrito
+  client: "Empresa Exemplo"
+  reference: "Contrato/OS 2026-001"
+  authorized_by: "Nome, cargo"
+  window: "2026-12-10 09:00 a 2026-12-12 18:00 BRT"
+
+in_scope:
+  domains:                    # inclui subdomínios
+    - exemplo.com.br
+  networks:                   # IPs ou CIDRs
+    - 203.0.113.0/28
+
+out_of_scope:
+  domains:
+    - pagamentos.exemplo.com.br
+  networks:
+    - 203.0.113.5/32
+"""
+
+ALL_TOOLS = ["nmap", "masscan", "whois", "subfinder", "amass", "whatweb", "nikto", "ffuf",
+             "gobuster", "enum4linux-ng", "ssh-audit"]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="c4duceus", description="Framework modular de recon/enumeração para pentest autorizado")
+    p.add_argument("--version", action="version", version=f"c4duceus {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("scan", help="executa o pipeline contra um alvo")
+    s.add_argument("target", help="domínio, IP ou CIDR (ex.: exemplo.com.br, 10.0.0.5, 10.0.0.0/28)")
+    s.add_argument("-s", "--scope", help="arquivo YAML de escopo (recomendado)")
+    s.add_argument("--i-have-authorization", action="store_true",
+                   help="declara que você tem autorização por escrito para testar este alvo único")
+    s.add_argument("-y", "--yes", action="store_true",
+                   help="pula a confirmação interativa (exige --scope ou --i-have-authorization)")
+    s.add_argument("-p", "--profile", choices=["quick", "normal", "full"], default="normal")
+    s.add_argument("-w", "--workspace", default="~/c4duceus-workspaces", help="diretório raiz dos workspaces")
+    s.add_argument("--name", help="nome do workspace (padrão: alvo)")
+    s.add_argument("--passive", action="store_true", help="somente reconhecimento passivo (sem tráfego ao alvo)")
+    s.add_argument("--only", help="lista de módulos separados por vírgula")
+    s.add_argument("--skip", help="módulos a pular, separados por vírgula")
+    s.add_argument("--offline", action="store_true", help="não consulta NVD/CISA")
+    s.add_argument("--wordlist", help="wordlist para descoberta de conteúdo (ffuf)")
+    s.add_argument("--use-masscan", action="store_true", help="usa masscan no perfil full")
+    s.add_argument("--masscan-rate", type=int, default=1000)
+    s.add_argument("--threads", type=int, default=32)
+    s.add_argument("--run-hooks", action="store_true", help="executa scripts de ./hooks ao final")
+    s.add_argument("--hooks-dir", default="hooks")
+    s.add_argument("--plugins-dir", default="plugins", help="diretório com módulos extras (.py)")
+    s.add_argument("-v", "--verbose", action="store_true")
+
+    sub.add_parser("modules", help="lista os módulos e fases")
+    sub.add_parser("doctor", help="verifica ferramentas externas instaladas")
+    i = sub.add_parser("init-scope", help="cria um arquivo de escopo de exemplo")
+    i.add_argument("path", nargs="?", default="scope.yaml")
+    return p
+
+
+def _confirm(scope: Scope, target: str, assume_yes: bool) -> bool:
+    print(DISCLAIMER, file=sys.stderr)
+    if scope.engagement:
+        e = scope.engagement
+        print(f"\nEngajamento: {e.get('client', '?')} | ref {e.get('reference', '?')} | "
+              f"autorizado por {e.get('authorized_by', '?')} | janela {e.get('window', '?')}", file=sys.stderr)
+    print(f"Alvo: {target}", file=sys.stderr)
+    if assume_yes:
+        return True
+    if not sys.stdin.isatty():
+        print("Entrada não interativa: use -y junto com --scope/--i-have-authorization.", file=sys.stderr)
+        return False
+    ans = input("\nDigite 'AUTORIZADO' para confirmar que você tem permissão para testar este alvo: ")
+    return ans.strip().upper() == "AUTORIZADO"
+
+
+def cmd_scan(a) -> int:
+    print(BANNER, file=sys.stderr)
+    try:
+        if a.scope:
+            scope = Scope.from_yaml(a.scope)
+        elif a.i_have_authorization:
+            scope = Scope.single_target(a.target)
+        else:
+            print(DISCLAIMER, file=sys.stderr)
+            print("\nErro: informe --scope <arquivo.yaml> ou --i-have-authorization. "
+                  "Crie um modelo com 'c4duceus init-scope'.", file=sys.stderr)
+            return 2
+        kind, value = classify_target(a.target)
+        if kind == "domain":
+            if not scope.host_in_scope(value, resolve(value)):
+                raise ScopeError(f"{value} não está no escopo autorizado")
+        else:
+            inside = any(value.subnet_of(n) for n in scope.networks if n.version == value.version)
+            excluded = any(value.subnet_of(n) for n in scope.exclude_networks if n.version == value.version)
+            if not inside or excluded:
+                raise ScopeError(f"{value} não está no escopo autorizado")
+    except ScopeError as e:
+        print(f"Erro de escopo: {e}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        print(f"Erro ao ler escopo: {e}", file=sys.stderr)
+        return 2
+
+    if not _confirm(scope, a.target, a.yes):
+        print("Abortado: autorização não confirmada.", file=sys.stderr)
+        return 3
+
+    ws = Workspace(a.workspace, a.name or a.target)
+    log = setup_logging(a.verbose, ws.logfile)
+    log.info("workspace: %s", ws.root)
+    opts = {
+        "profile": a.profile, "passive_only": a.passive, "offline": a.offline, "wordlist": a.wordlist,
+        "use_masscan": a.use_masscan, "masscan_rate": a.masscan_rate, "threads": a.threads,
+        "run_hooks": a.run_hooks, "hooks_dir": a.hooks_dir, "plugins_dir": a.plugins_dir,
+        "only_modules": [m.strip() for m in a.only.split(",")] if a.only else None,
+        "skip_modules": [m.strip() for m in a.skip.split(",")] if a.skip else [],
+    }
+    _, value = classify_target(a.target)
+    ctx = Context(target=a.target, scope=scope, workspace=ws, options=opts)
+    if kind == "domain":
+        ctx.add_host(value, resolve(value), source="target")
+
+    from c4duceus.core.pipeline import run_pipeline
+    from c4duceus.reporting.report import write_all
+    try:
+        run_pipeline(ctx)
+    except KeyboardInterrupt:
+        log.warning("interrompido pelo usuário; gerando relatório parcial")
+    paths = write_all(ctx)
+    log.info("relatórios: %s", ", ".join(str(p) for p in paths.values()))
+    sev = {s: sum(1 for f in ctx.findings if f.severity == s) for s in ("critical", "high", "medium", "low", "info")}
+    log.info("achados: %s", " ".join(f"{k}={v}" for k, v in sev.items()))
+    return 0
+
+
+def cmd_modules(_a) -> int:
+    from c4duceus.modules import get_modules
+    for m in get_modules("plugins"):
+        tools = ", ".join(m.optional_tools) or "-"
+        print(f"{m.order:>3}  {m.phase:<10} {m.name:<16} {'ativo ' if m.active else 'passivo'}  "
+              f"[{'/'.join(m.profiles)}]  {m.description}  (ferramentas: {tools})")
+    return 0
+
+
+def cmd_doctor(_a) -> int:
+    print("Ferramentas externas (todas opcionais; o C4duceus degrada graciosamente):")
+    for t in ALL_TOOLS:
+        print(f"  [{'x' if have(t) else ' '}] {t}")
+    for mod in ("requests", "dns", "yaml", "cryptography", "pymongo"):
+        try:
+            __import__(mod)
+            ok = True
+        except ImportError:
+            ok = False
+        print(f"  [{'x' if ok else ' '}] python:{mod}")
+    return 0
+
+
+def cmd_init_scope(a) -> int:
+    p = Path(a.path)
+    if p.exists():
+        print(f"{p} já existe", file=sys.stderr)
+        return 1
+    p.write_text(SCOPE_TEMPLATE, encoding="utf-8")
+    print(f"Modelo criado em {p}. Edite e marque authorization.confirmed: true.")
+    return 0
+
+
+def main(argv=None) -> int:
+    a = build_parser().parse_args(argv)
+    return {"scan": cmd_scan, "modules": cmd_modules, "doctor": cmd_doctor,
+            "init-scope": cmd_init_scope}[a.cmd](a)

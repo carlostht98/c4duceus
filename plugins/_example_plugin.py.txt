@@ -1,0 +1,16 @@
+# Renomeie para meu_plugin.py para ativar.
+from c4duceus.modules.base import Module
+
+
+class RobotsDisallow(Module):
+    name = "robots_disallow"
+    phase = "analysis"
+    order = 55
+    description = "Lista entradas Disallow do robots.txt já coletado pelo http_enum"
+
+    def run(self, ctx):
+        out = {}
+        for url, info in (ctx.data.get("http_enum") or {}).items():
+            lines = (info.get("robots.txt") or "").splitlines()
+            out[url] = [l.split(":", 1)[1].strip() for l in lines if l.lower().startswith("disallow:")]
+        ctx.data[self.name] = out
