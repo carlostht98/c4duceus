@@ -152,6 +152,12 @@ Defina `NVD_API_KEY` para consultas de CVE mais rápidas ([peça uma chave](http
 
 ### Resultados
 
+O relatório HTML é um arquivo único (abre offline, dá para imprimir em PDF) com resumo, achados filtráveis por severidade, hosts e portas, serviços web, tecnologias, CVEs, reconhecimento e execução dos módulos.
+
+![Prévia do relatório HTML](docs/img/report-preview.png)
+
+Os arquivos gerados ficam com permissão 644/755. Se você rodar com `sudo` (necessário para o masscan), o workspace vai para a sua home, não para `/root`, e os arquivos voltam a pertencer ao seu usuário.
+
 ```
 ~/c4duceus-workspaces/exemplo.com.br/
 ├── state.json          # tudo que foi coletado (hosts, portas, dados por módulo, achados)

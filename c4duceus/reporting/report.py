@@ -1,14 +1,13 @@
 """Geração de relatórios: JSON (máquina), Markdown e HTML (leitura humana)."""
 from __future__ import annotations
 
-import html
 import json
 from pathlib import Path
 
 from c4duceus.core.context import Context
+from c4duceus.reporting.html_report import write_html
 
 SEV_ORDER = ["critical", "high", "medium", "low", "info"]
-SEV_COLOR = {"critical": "#7b1fa2", "high": "#c62828", "medium": "#ef6c00", "low": "#f9a825", "info": "#546e7a"}
 
 
 def _sorted_findings(ctx: Context):
@@ -63,41 +62,6 @@ def write_markdown(ctx: Context, path: Path) -> Path:
         L.append(f"| {m} | {s['status']} | {s.get('seconds', '')} | {tools} |")
     L += ["", "---", "_Gerado por C4duceus. Use somente em sistemas com autorização por escrito._"]
     path.write_text("\n".join(L), encoding="utf-8")
-    return path
-
-
-def write_html(ctx: Context, path: Path) -> Path:
-    e = html.escape
-    counts = {s: sum(1 for f in ctx.findings if f.severity == s) for s in SEV_ORDER}
-    cards = "".join(f'<div class="c" style="border-color:{SEV_COLOR[s]}"><b>{counts[s]}</b><span>{s}</span></div>'
-                    for s in SEV_ORDER)
-    rows = ""
-    for host, h in sorted(ctx.hosts.items()):
-        for p, s in sorted(ctx.open_ports(host).items()):
-            rows += (f"<tr><td>{e(host)}</td><td>{e(', '.join(h['ips']))}</td><td>{p}</td>"
-                     f"<td>{e(s.get('service', ''))}</td><td>{e(s.get('product', ''))} {e(s.get('version', ''))}</td></tr>")
-    finds = ""
-    for f in _sorted_findings(ctx):
-        refs = "".join(f'<li><a href="{e(r)}">{e(r)}</a></li>' for r in f.references)
-        finds += (f'<details><summary><span class="s" style="background:{SEV_COLOR.get(f.severity, "#999")}">'
-                  f'{e(f.severity)}</span> {e(f.title)} <small>{e(f.host)}{":" + str(f.port) if f.port else ""}'
-                  f'</small></summary><p>{e(f.detail)}</p><ul>{refs}</ul></details>')
-    doc = f"""<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8">
-<title>C4duceus: {e(ctx.target)}</title><style>
-body{{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#222}}
-.cards{{display:flex;gap:.8rem}}.c{{border-left:6px solid;padding:.6rem 1rem;background:#f6f6f6;min-width:90px}}
-.c b{{font-size:1.6rem;display:block}}table{{border-collapse:collapse;width:100%}}
-td,th{{border-bottom:1px solid #ddd;padding:.35rem;text-align:left;font-size:.9rem}}
-details{{border:1px solid #ddd;margin:.4rem 0;padding:.5rem;border-radius:4px}}
-.s{{color:#fff;padding:.1rem .45rem;border-radius:3px;font-size:.8rem;text-transform:uppercase}}
-footer{{margin-top:2rem;color:#777;font-size:.8rem}}</style></head><body>
-<h1>Relatório C4duceus: {e(ctx.target)}</h1><p>Início {e(ctx.started_at)} · perfil {e(str(ctx.options.get('profile')))}</p>
-<div class="cards">{cards}</div><h2>Portas abertas</h2>
-<table><tr><th>Host</th><th>IP</th><th>Porta</th><th>Serviço</th><th>Produto/versão</th></tr>{rows}</table>
-<h2>Achados ({len(ctx.findings)})</h2>{finds}
-<footer>Gerado por C4duceus. Correlação de CVEs é baseada em versão anunciada e precisa de validação manual.
-Use somente em sistemas com autorização por escrito.</footer></body></html>"""
-    path.write_text(doc, encoding="utf-8")
     return path
 
 

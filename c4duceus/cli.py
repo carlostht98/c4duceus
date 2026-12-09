@@ -172,7 +172,10 @@ def cmd_scan(a) -> int:
         run_pipeline(ctx)
     except KeyboardInterrupt:
         log.warning("interrompido pelo usuário; gerando relatório parcial")
+    from datetime import datetime, timezone
+    ctx.data["_finished_at"] = datetime.now(timezone.utc).isoformat()
     paths = write_all(ctx)
+    ws.fix_permissions()
     log.info("relatórios: %s", ", ".join(str(p) for p in paths.values()))
     sev = {s: sum(1 for f in ctx.findings if f.severity == s) for s in ("critical", "high", "medium", "low", "info")}
     log.info("achados: %s", " ".join(f"{k}={v}" for k, v in sev.items()))

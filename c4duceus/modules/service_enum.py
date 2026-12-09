@@ -150,7 +150,6 @@ class ServiceEnum(Module):
         return out
 
     def _check_domain(self, ctx, host, ip, port, svc):
-        from c4duceus.modules.recon_passive import ZoneTransferCheck
         doms = ctx.scope.domains
         res = {}
         for d in doms:
