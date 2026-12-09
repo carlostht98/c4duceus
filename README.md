@@ -176,4 +176,4 @@ relatórios. Rode `pip install -e .[dev] && pytest` antes de abrir o PR.
 
 ## Licença
 
-[GPL-3.0-or-later](LICENSE). © 2026 Cadu.
+[GPL-3.0-or-later](LICENSE). © 2026 The C4duceus Authors.

@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Framework modular de reconhecimento e enumeração para pentest autorizado"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
-authors = [{ name = "Cadu" }]
+authors = [{ name = "The C4duceus Authors" }]
 requires-python = ">=3.10"
 dependencies = ["requests>=2.31", "dnspython>=2.4", "PyYAML>=6.0", "cryptography>=41"]
 keywords = ["pentest", "recon", "red-team", "nmap", "enumeration", "security"]

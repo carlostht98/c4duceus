@@ -20,7 +20,7 @@ BANNER = rf"""
  / /   / // /_/ __  / / / / ___/ _ \/ / / / ___/
 / /___/__  __/ /_/ / /_/ / /__/  __/ /_/ (__  )
 \____/  /_/  \__,_/\__,_/\___/\___/\__,_/____/   v{__version__}
-        recon & enumeração para pentest autorizado · by Cadu
+        recon & enumeração para pentest autorizado
 """
 
 DISCLAIMER = """\
