@@ -38,6 +38,12 @@ class Context:
     findings: list[Finding] = field(default_factory=list)
     module_status: dict = field(default_factory=dict)
 
+    def opt(self, key: str, default=None):
+        """Como options.get, mas trata None como ausente (uma flag opcional não passada
+        chega como None e não deve sobrescrever o default do módulo)."""
+        v = self.options.get(key)
+        return default if v is None else v
+
     def add_host(self, host: str, ips: list[str] | None = None, source: str = "") -> bool:
         """Adiciona host somente se estiver no escopo. Retorna True se adicionado."""
         if not self.scope.host_in_scope(host, ips):

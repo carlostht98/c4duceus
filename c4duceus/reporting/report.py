@@ -58,8 +58,13 @@ def write_markdown(ctx: Context, path: Path) -> Path:
         for base, d in ws.items():
             t = d.get("tests", {})
             L.append(f"### {base}")
-            L.append(f"- {len(d.get('pages', []))} páginas, {len(d.get('param_endpoints', []))} endpoints com parâmetro, {d.get('forms', 0)} formulários")
-            for k, lab in (("xss", "XSS refletido"), ("sqli", "SQL injection"), ("open_redirect", "Open redirect")):
+            nforms = d.get('forms', 0)
+            nforms = len(nforms) if isinstance(nforms, list) else nforms
+            L.append(f"- {len(d.get('pages', []))} páginas, {len(d.get('param_endpoints', []))} endpoints com parâmetro, {nforms} formulários")
+            for v in d.get("attack_surface", [])[:40]:
+                L.append(f"  - vetor: {v['method']} {v['url']} ?{','.join(v['params'])}")
+            for k, lab in (("xss", "XSS refletido"), ("sqli", "SQL injection"), ("lfi", "LFI/path traversal"),
+                           ("rfi", "RFI/SSRF"), ("idor", "IDOR"), ("open_redirect", "Open redirect")):
                 if t.get(k):
                     L.append(f"- **{lab}**: " + "; ".join(t[k]))
             L.append("")

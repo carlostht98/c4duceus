@@ -32,7 +32,7 @@ com relatórios em JSON, Markdown e HTML.
 | Varredura | `portscan` | Portas TCP + detecção de serviço/versão + CVEs por versão (nmap `vulners`/`vuln`) | nmap, masscan (fallback em Python) |
 | Enumeração | `service_enum` | Checagens por serviço: SMB (signing, SMBv1), SSH, FTP anônimo, AXFR de DNS, Redis/MongoDB/Elasticsearch/Memcached/Docker API sem autenticação, RDP, LDAP, SQL... | nmap NSE (safe), enum4linux-ng, ssh-audit |
 | Enumeração web | `http_enum` | Título, headers de segurança, cookies, TLS, robots/sitemap, arquivos sensíveis (.git, .env, actuator...) e **descoberta de conteúdo** (diretórios/arquivos) | whatweb, nikto, ffuf/gobuster (ou fallback em Python) |
-| Web ativo | `web_scan` | Crawler que descobre páginas, parâmetros e formulários e testa **XSS refletido, SQLi (error-based) e open redirect** (detecção) | — |
+| Web ativo | `web_scan` | Crawler que mapeia a superfície de ataque (URLs, parâmetros, formulários) e testa **XSS, SQLi, LFI/path traversal, RFI/SSRF, IDOR e open redirect** (detecção) | — |
 | Análise | `fingerprint` | Inventário de tecnologias e versões (nmap + assinaturas HTTP) | |
 | Análise | `nuclei` | Scanner de vulnerabilidades/exposições com os templates do Nuclei (alimentado pelas URLs e caminhos descobertos) | nuclei |
 | Análise | `cve_correlate` | Correlação de versões com CVEs (NVD 2.0) e destaque das exploradas ativamente (CISA KEV) | |

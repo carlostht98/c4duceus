@@ -20,7 +20,7 @@ except ImportError:  # pragma: no cover
     dns = None
 
 RECORD_TYPES = ["A", "AAAA", "MX", "NS", "TXT", "SOA", "CNAME", "CAA"]
-UA = {"User-Agent": "c4duceus-recon/0.3 (+https://github.com/carlostht98/c4duceus)"}
+UA = {"User-Agent": "c4duceus-recon/0.4 (+https://github.com/carlostht98/c4duceus)"}
 
 
 class PassiveRecon(Module):

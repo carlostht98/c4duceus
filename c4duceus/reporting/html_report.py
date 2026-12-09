@@ -205,16 +205,26 @@ def render(ctx: Context) -> str:
 
     # ---------------- testes web ativos
     ws = ctx.data.get("web_scan") or {}
-    wa_cards = ""
+    wa_cards = surf_cards = ""
+    def _lst(items):
+        return ("<ul>" + "".join(f'<li class="mono">{e(x)}</li>' for x in items) + "</ul>") if items else '<span class="mut">nenhum</span>'
+    labels = [("xss", "XSS refletido"), ("sqli", "SQL injection"), ("lfi", "LFI / path traversal"),
+              ("rfi", "RFI / SSRF"), ("idor", "IDOR"), ("open_redirect", "Open redirect")]
     for base, d in ws.items():
         t = d.get("tests", {})
-        def _lst(items):
-            return ("<ul>" + "".join(f'<li class="mono">{e(x)}</li>' for x in items) + "</ul>") if items else '<span class="mut">nenhum</span>'
+        forms = d.get("forms", [])
+        nforms = len(forms) if isinstance(forms, list) else forms
+        cells = "".join(f"<div><b>{lab}</b>{_lst(t.get(k, []))}</div>" for k, lab in labels)
         wa_cards += f"""<div class="card host"><h3>{e(base)}</h3>
-<p class="mut">{len(d.get('pages', []))} páginas rastreadas · {len(d.get('param_endpoints', []))} endpoints com parâmetro · {d.get('forms', 0)} formulários</p>
-<div class="grid g2"><div><b>XSS refletido</b>{_lst(t.get('xss', []))}<b>Open redirect</b>{_lst(t.get('open_redirect', []))}</div>
-<div><b>SQL injection</b>{_lst(t.get('sqli', []))}</div></div></div>"""
+<p class="mut">{len(d.get('pages', []))} páginas rastreadas · {len(d.get('param_endpoints', []))} endpoints com parâmetro · {nforms} formulários</p>
+<div class="grid g2">{cells}</div></div>"""
+        rows = [(f'<span class="badge b-{"info" if v["via"]=="query" else "ok"}">{e(v["method"])}</span>',
+                 f'<span class="mono">{e(v["url"])}</span>',
+                 f'<span class="mono">{e(", ".join(v["params"]))}</span>', e(v["via"]))
+                for v in d.get("attack_surface", [])]
+        surf_cards += f'<div class="card host"><h3>{e(base)}</h3>' + _table(["Método", "URL", "Parâmetros", "Origem"], rows, "Nenhum vetor de input encontrado.") + "</div>"
     wa_html = wa_cards or '<p class="empty">Fase de testes web ativos não executada (perfil quick ou sem serviço web).</p>'
+    surf_html = surf_cards or '<p class="empty">Nenhuma superfície de ataque mapeada.</p>'
 
     # ---------------- 6. tecnologias
     tech_html = "".join(
@@ -274,6 +284,8 @@ def render(ctx: Context) -> str:
                 ("achados", "Achados", achados, len(findings)), ("hosts", "Hosts e portas", hosts_html, n_ports),
                 ("web", "Serviços web", web_html, len(web)),
                 ("content", "Descoberta de conteúdo", disc_html, sum(len(set(v)) for v in disc.values()) or None),
+                ("surface", "Superfície de ataque", surf_html,
+                 sum(len(d.get("attack_surface", [])) for d in ws.values()) or None),
                 ("webactive", "Testes web ativos", wa_html,
                  sum(len(d.get("tests", {}).get(k, [])) for d in ws.values() for k in ("xss", "sqli", "open_redirect")) or None),
                 ("tech", "Tecnologias", tech_html, sum(len(v) for v in techs.values())),
