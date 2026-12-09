@@ -35,7 +35,6 @@ com relatórios em JSON, Markdown e HTML.
 | API | `api_discovery` | Descobre APIs (REST/GraphQL/Swagger/OpenAPI/SOAP), extrai endpoints e checa CORS, métodos HTTP, introspection e erros verbosos | — |
 | Web ativo | `web_scan` | Crawler que mapeia a superfície de ataque (URLs, parâmetros, formulários) e testa **XSS, SQLi, LFI/path traversal, RFI/SSRF, IDOR e open redirect** (detecção) | — |
 | Análise | `fingerprint` | Inventário de tecnologias e versões (nmap + assinaturas HTTP) | |
-| Análise | `sqlmap` | Confirma SQLi com o sqlmap nas URLs que o web_scan marcou (detecção, sem dump) | sqlmap |
 | Análise | `nuclei` | Scanner de vulnerabilidades/exposições com os templates do Nuclei (alimentado pelas URLs e caminhos descobertos) | nuclei |
 | Análise | `cve_correlate` | Correlação de versões com CVEs (NVD 2.0) e destaque das exploradas ativamente (CISA KEV) | |
 | Análise | `nmap_vuln` | Fase final: scripts `vuln`/`vulners` do nmap nas portas abertas (roda por último para não atrasar o fluxo) | nmap |

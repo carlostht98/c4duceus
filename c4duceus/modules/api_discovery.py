@@ -4,7 +4,7 @@ Encadeia-se com as fases web: parte dos serviços web, dos caminhos descobertos 
 robots/sitemap para identificar superfícies de API (REST, GraphQL, SOAP/WSDL) e
 documentação (Swagger/OpenAPI). Dos documentos OpenAPI/Swagger extrai os endpoints
 reais. Roda ANTES do web_scan (ordem 44), e injeta os endpoints encontrados em
-ctx.data["_discovered_paths"] para que o crawler/XSS/SQLi e o sqlmap também os testem.
+ctx.data["_discovered_paths"] para que o crawler/XSS/SQLi também os testem.
 
 Checagens próprias de API (detecção, não exploração):
   - Introspection de GraphQL habilitada
@@ -116,7 +116,7 @@ class ApiDiscovery(Module):
                 info["endpoints"].append(path)
                 self._api_checks(ctx, url, host, port, r, info)
 
-        # normaliza e injeta no pool de caminhos para o web_scan/sqlmap testarem
+        # normaliza e injeta no pool de caminhos para o web_scan testar
         info.pop("_reported", None)
         info["endpoints"] = sorted(set(info["endpoints"]))
         info["types"] = sorted(info["types"])

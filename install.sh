@@ -62,7 +62,7 @@ if [[ "${1:-}" == "--tools" ]]; then
   fi
   if command -v apt-get >/dev/null; then
     add_step "Atualizando índice do apt" "$SUDO apt-get update -q"
-    for p in nmap masscan whois whatweb nikto ffuf gobuster sqlmap; do
+    for p in nmap masscan whois whatweb nikto ffuf gobuster; do
       add_step "apt: $p" "command -v $p >/dev/null || DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -q $p"
     done
   elif command -v brew >/dev/null; then
