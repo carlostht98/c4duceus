@@ -192,7 +192,7 @@ def cmd_doctor(_a) -> int:
     print("Ferramentas externas (todas opcionais; o C4duceus degrada graciosamente):")
     for t in ALL_TOOLS:
         print(f"  [{'x' if have(t) else ' '}] {t}")
-    for mod in ("requests", "dns", "yaml", "cryptography", "pymongo"):
+    for mod in ("requests", "dns", "yaml", "cryptography", "pymongo"):  # pymongo: pip install '.[extras]'
         try:
             __import__(mod)
             ok = True

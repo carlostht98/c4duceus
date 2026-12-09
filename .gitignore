@@ -7,3 +7,4 @@ dist/
 .pytest_cache/
 scope.yaml
 c4duceus-workspaces/
+install.log

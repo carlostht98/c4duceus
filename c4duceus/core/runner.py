@@ -1,8 +1,10 @@
 """Execução segura de ferramentas externas (sem shell, com timeout e captura)."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 
 from c4duceus.core.logger import get_logger
@@ -23,8 +25,25 @@ class ToolResult:
         return self.returncode == 0 and not self.timed_out
 
 
+# Além do PATH, procura no bin do virtualenv atual e no GOPATH (go install), para que
+# ferramentas instaladas pelo install.sh funcionem mesmo sem ativar a venv.
+_EXTRA_PATHS = [os.path.dirname(sys.executable),
+                os.path.join(os.environ.get("GOPATH", os.path.expanduser("~/go")), "bin")]
+
+
+def which(tool: str) -> str | None:
+    found = shutil.which(tool)
+    if found:
+        return found
+    for d in _EXTRA_PATHS:
+        found = shutil.which(tool, path=d)
+        if found:
+            return found
+    return None
+
+
 def have(tool: str) -> bool:
-    return shutil.which(tool) is not None
+    return which(tool) is not None
 
 
 def run_tool(cmd: list[str], timeout: int = 600, dry_run: bool = False) -> ToolResult:
