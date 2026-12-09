@@ -18,7 +18,7 @@ com relatórios em JSON, Markdown e HTML.
 > **Aviso legal.** Use o C4duceus somente em sistemas que você possui ou para os quais tem
 > **autorização por escrito**. Varrer sistemas de terceiros sem permissão é crime em muitos
 > países (no Brasil, art. 154-A do Código Penal, Lei 12.737/2012). A ferramenta exige
-> confirmação explícita de escopo antes de cada execução. Os autores não se responsabilizam
+> confirmação explícita de autorização antes de cada execução. Os autores não se responsabilizam
 > por uso indevido.
 
 ---
@@ -52,17 +52,68 @@ source .venv/bin/activate
 c4duceus doctor
 ```
 
-Ou com pip: `pip install .` (Python 3.10+). Ou com Docker:
+Ou com pip: `pip install .` (Python 3.10+). As dependências pip são só bibliotecas Python
+(requests, dnspython, PyYAML, cryptography).
+
+### Ferramentas externas (opcionais)
+
+Nenhuma é obrigatória: o C4duceus detecta o que está instalado (`c4duceus doctor`) e usa
+fallbacks em Python para o que faltar. Elas **não** são instaladas pelo pip; o
+`./install.sh --tools` tenta instalar todas, ou instale manualmente:
+
+| Ferramenta | Como instalar |
+|---|---|
+| nmap, masscan, whois, whatweb, nikto, ffuf, gobuster | `sudo apt install nmap masscan whois whatweb nikto ffuf gobuster` (Kali/Debian/Ubuntu) ou `brew install ...` |
+| subfinder | `go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest` |
+| amass | `go install github.com/owasp-amass/amass/v4/...@master` |
+| ssh-audit | `pip install ssh-audit` |
+| enum4linux-ng | `sudo apt install enum4linux-ng` (Kali) ou `pip install git+https://github.com/cddmp/enum4linux-ng` (não está no PyPI) |
+
+O nmap é fortemente recomendado: sem ele a varredura usa um scanner TCP básico.
+
+Com Docker (já vem com nmap, subfinder, ssh-audit e enum4linux-ng):
 
 ```bash
 docker build -t c4duceus .
-docker run --rm -it -v "$PWD/out:/data" -v "$PWD/scope.yaml:/scope.yaml:ro" \
-  c4duceus scan exemplo.com.br --scope /scope.yaml -w /data
+docker run --rm -it -v "$PWD/out:/data" c4duceus --host exemplo.com.br --i-have-authorization -w /data
 ```
 
 ## Uso
 
-### 1. Defina o escopo
+### Jeito rápido: alvo direto na linha de comando
+
+```bash
+c4duceus --host exemplo.com.br --i-have-authorization
+```
+
+Isso monta o escopo em memória, sem arquivo. Opções:
+
+```bash
+c4duceus --host exemplo.com.br                                   # pede que você digite AUTORIZADO antes de rodar
+c4duceus --host exemplo.com.br,10.10.10.0/28 --i-have-authorization        # vários alvos (vírgula ou repetindo --host)
+c4duceus --host exemplo.com.br -x pagamentos.exemplo.com.br --i-have-authorization   # exclui do escopo
+c4duceus --host 10.10.10.5 -p full --i-have-authorization        # todas as portas, amass, nikto
+c4duceus --host exemplo.com.br --passive --i-have-authorization  # só OSINT, sem tocar no alvo
+c4duceus --host exemplo.com.br --only portscan,http_enum --i-have-authorization
+c4duceus --host exemplo.com.br --wordlist /usr/share/seclists/Discovery/Web-Content/common.txt --i-have-authorization
+c4duceus modules                                                 # lista as fases
+```
+
+`c4duceus --host ...` é um atalho para `c4duceus scan --host ...`. O escopo vale para tudo
+que for descoberto: um subdomínio de `exemplo.com.br` entra, um domínio de terceiros que
+apareça num certificado é ignorado. Sem arquivo de escopo, o limite é de 256 endereços por
+execução.
+
+### Autorização
+
+Antes de cada execução o CLI mostra o aviso legal e pede que você digite `AUTORIZADO`.
+A flag `--i-have-authorization` é a sua declaração de que tem permissão por escrito e
+dispensa a pergunta (útil em scripts e CI). Sem alvo nada roda.
+
+### Engajamentos maiores: arquivo de escopo
+
+Para documentar cliente, referência do contrato e janela de teste, ou para escopos com
+muitas exclusões, use um arquivo YAML:
 
 ```bash
 c4duceus init-scope scope.yaml
@@ -83,32 +134,23 @@ out_of_scope:
   networks: [203.0.113.5/32]
 ```
 
-### 2. Rode
-
 ```bash
-c4duceus scan exemplo.com.br --scope scope.yaml                 # perfil normal
-c4duceus scan exemplo.com.br --scope scope.yaml -p full         # todas as portas, amass, nikto
-c4duceus scan exemplo.com.br --scope scope.yaml --passive       # só OSINT, sem tocar no alvo
-c4duceus scan 10.10.10.5 --i-have-authorization                 # alvo único, sem arquivo de escopo
-c4duceus scan 10.10.10.0/28 --scope scope.yaml -p full --use-masscan --masscan-rate 500
-c4duceus scan exemplo.com.br --scope scope.yaml --only portscan,http_enum
-c4duceus scan exemplo.com.br --scope scope.yaml --wordlist /usr/share/seclists/Discovery/Web-Content/common.txt
-c4duceus modules                                                # lista as fases
+c4duceus scan --scope scope.yaml -y                          # varre tudo que está no escopo
+c4duceus --host exemplo.com.br --scope scope.yaml -y         # só este alvo, validado contra o arquivo
+c4duceus --host 10.10.10.0/28 --scope scope.yaml -y -p full --use-masscan --masscan-rate 500
 ```
 
-Sem `--scope` ou `--i-have-authorization` nada roda. Antes de começar, o CLI mostra o aviso
-legal e pede que você digite `AUTORIZADO` (ou use `-y` em automações). Sem arquivo de
-escopo o limite é de 256 endereços por execução.
+### Perfis
 
 | Perfil | Portas | Extras |
 |---|---|---|
 | `quick` | top 100 | sem enumeração por serviço nem caminhos web |
-| `normal` | top 1000 + scripts NSE padrão | enumeração por serviço e web |
+| `normal` (padrão) | top 1000 + scripts NSE padrão | enumeração por serviço e web |
 | `full` | 1-65535 | amass, nikto, masscan opcional |
 
 Defina `NVD_API_KEY` para consultas de CVE mais rápidas ([peça uma chave](https://nvd.nist.gov/developers/request-an-api-key)). Use `--offline` para não consultar NVD/CISA.
 
-### 3. Resultados
+### Resultados
 
 ```
 ~/c4duceus-workspaces/exemplo.com.br/

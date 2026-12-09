@@ -60,13 +60,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"c4duceus {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("scan", help="executa o pipeline contra um alvo")
-    s.add_argument("target", help="domínio, IP ou CIDR (ex.: exemplo.com.br, 10.0.0.5, 10.0.0.0/28)")
-    s.add_argument("-s", "--scope", help="arquivo YAML de escopo (recomendado)")
+    s = sub.add_parser("scan", help="executa o pipeline contra um ou mais alvos")
+    s.add_argument("target", nargs="?", help="domínio, IP ou CIDR (ex.: exemplo.com.br, 10.0.0.5, 10.0.0.0/28)")
+    s.add_argument("-H", "--host", action="append", default=[], metavar="ALVO",
+                   help="alvo em escopo (domínio, IP ou CIDR). Repita ou separe por vírgula para vários")
+    s.add_argument("-x", "--exclude", action="append", default=[], metavar="ALVO",
+                   help="domínio/IP/CIDR fora do escopo. Repita ou separe por vírgula")
+    s.add_argument("-s", "--scope", help="arquivo YAML de escopo (alternativa a --host)")
     s.add_argument("--i-have-authorization", action="store_true",
-                   help="declara que você tem autorização por escrito para testar este alvo único")
+                   help="declara que você tem autorização por escrito para testar os alvos (pula a confirmação digitada)")
     s.add_argument("-y", "--yes", action="store_true",
-                   help="pula a confirmação interativa (exige --scope ou --i-have-authorization)")
+                   help="pula a confirmação interativa ao usar --scope")
     s.add_argument("-p", "--profile", choices=["quick", "normal", "full"], default="normal")
     s.add_argument("-w", "--workspace", default="~/c4duceus-workspaces", help="diretório raiz dos workspaces")
     s.add_argument("--name", help="nome do workspace (padrão: alvo)")
@@ -100,33 +104,38 @@ def _confirm(scope: Scope, target: str, assume_yes: bool) -> bool:
     if assume_yes:
         return True
     if not sys.stdin.isatty():
-        print("Entrada não interativa: use -y junto com --scope/--i-have-authorization.", file=sys.stderr)
+        print("Entrada não interativa: confirme com --i-have-authorization.", file=sys.stderr)
         return False
     ans = input("\nDigite 'AUTORIZADO' para confirmar que você tem permissão para testar este alvo: ")
     return ans.strip().upper() == "AUTORIZADO"
 
 
+def _split(values: list[str]) -> list[str]:
+    return [v.strip() for item in values for v in item.split(",") if v.strip()]
+
+
 def cmd_scan(a) -> int:
     print(BANNER, file=sys.stderr)
+    targets = _split(([a.target] if a.target else []) + a.host)
+    excludes = _split(a.exclude)
     try:
         if a.scope:
             scope = Scope.from_yaml(a.scope)
-        elif a.i_have_authorization:
-            scope = Scope.single_target(a.target)
+            for x in excludes:
+                kind, value = classify_target(x)
+                (scope.exclude_domains if kind == "domain" else scope.exclude_networks).append(value)
+            if not targets:   # sem alvo explícito: usa tudo que está no escopo
+                targets = scope.domains + [str(n) for n in scope.networks]
+        elif targets:
+            scope = Scope.from_cli(targets, excludes)
         else:
             print(DISCLAIMER, file=sys.stderr)
-            print("\nErro: informe --scope <arquivo.yaml> ou --i-have-authorization. "
-                  "Crie um modelo com 'c4duceus init-scope'.", file=sys.stderr)
+            print("\nErro: informe o alvo com --host <alvo> (ou um arquivo --scope <arquivo.yaml>).\n"
+                  "Exemplo: c4duceus --host exemplo.com.br --i-have-authorization", file=sys.stderr)
             return 2
-        kind, value = classify_target(a.target)
-        if kind == "domain":
-            if not scope.host_in_scope(value, resolve(value)):
-                raise ScopeError(f"{value} não está no escopo autorizado")
-        else:
-            inside = any(value.subnet_of(n) for n in scope.networks if n.version == value.version)
-            excluded = any(value.subnet_of(n) for n in scope.exclude_networks if n.version == value.version)
-            if not inside or excluded:
-                raise ScopeError(f"{value} não está no escopo autorizado")
+        for t in targets:
+            if not scope.contains_target(t):
+                raise ScopeError(f"{t} não está no escopo autorizado")
     except ScopeError as e:
         print(f"Erro de escopo: {e}", file=sys.stderr)
         return 2
@@ -134,11 +143,13 @@ def cmd_scan(a) -> int:
         print(f"Erro ao ler escopo: {e}", file=sys.stderr)
         return 2
 
-    if not _confirm(scope, a.target, a.yes):
-        print("Abortado: autorização não confirmada.", file=sys.stderr)
+    label = ", ".join(targets)
+    if not _confirm(scope, label, a.yes or a.i_have_authorization):
+        print("Abortado: autorização não confirmada. Use --i-have-authorization para confirmar "
+              "em modo não interativo.", file=sys.stderr)
         return 3
 
-    ws = Workspace(a.workspace, a.name or a.target)
+    ws = Workspace(a.workspace, a.name or (targets[0] if len(targets) == 1 else f"{targets[0]}+{len(targets) - 1}"))
     log = setup_logging(a.verbose, ws.logfile)
     log.info("workspace: %s", ws.root)
     opts = {
@@ -147,11 +158,13 @@ def cmd_scan(a) -> int:
         "run_hooks": a.run_hooks, "hooks_dir": a.hooks_dir, "plugins_dir": a.plugins_dir,
         "only_modules": [m.strip() for m in a.only.split(",")] if a.only else None,
         "skip_modules": [m.strip() for m in a.skip.split(",")] if a.skip else [],
+        "targets": targets,
     }
-    _, value = classify_target(a.target)
-    ctx = Context(target=a.target, scope=scope, workspace=ws, options=opts)
-    if kind == "domain":
-        ctx.add_host(value, resolve(value), source="target")
+    ctx = Context(target=label, scope=scope, workspace=ws, options=opts)
+    for t in targets:
+        kind, value = classify_target(t)
+        if kind == "domain":
+            ctx.add_host(value, resolve(value), source="target")
 
     from c4duceus.core.pipeline import run_pipeline
     from c4duceus.reporting.report import write_all
@@ -199,7 +212,14 @@ def cmd_init_scope(a) -> int:
     return 0
 
 
+COMMANDS = ("scan", "modules", "doctor", "init-scope")
+
+
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Atalho: "c4duceus --host alvo ..." equivale a "c4duceus scan --host alvo ..."
+    if argv and argv[0] not in COMMANDS and argv[0] not in ("-h", "--help", "--version"):
+        argv.insert(0, "scan")
     a = build_parser().parse_args(argv)
     return {"scan": cmd_scan, "modules": cmd_modules, "doctor": cmd_doctor,
             "init-scope": cmd_init_scope}[a.cmd](a)

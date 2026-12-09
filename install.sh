@@ -22,7 +22,8 @@ ok "C4duceus instalado no virtualenv .venv"
 
 APT_PKGS="nmap masscan whois whatweb nikto ffuf gobuster"
 GO_TOOLS="github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest github.com/owasp-amass/amass/v4/...@master"
-PIPX_TOOLS="enum4linux-ng ssh-audit"
+# Ferramentas Python que não fazem parte das dependências do C4duceus (instaladas só com --tools)
+PY_TOOLS="ssh-audit git+https://github.com/cddmp/enum4linux-ng"
 
 if [[ "${1:-}" == "--tools" ]]; then
   if command -v apt-get >/dev/null; then
@@ -39,7 +40,7 @@ if [[ "${1:-}" == "--tools" ]]; then
   else
     warn "Go não encontrado: subfinder/amass não serão instalados"
   fi
-  for t in $PIPX_TOOLS; do pip install -q "$t" && ok "$t" || warn "falhou: $t"; done
+  for t in $PY_TOOLS; do pip install -q "$t" && ok "$t" || warn "falhou: $t"; done
 fi
 
 echo
@@ -47,4 +48,4 @@ c4duceus doctor
 echo
 command -v nmap >/dev/null || warn "nmap é fortemente recomendado (sem ele o C4duceus usa um scanner TCP básico)"
 echo "Ative com:  source .venv/bin/activate"
-echo "Comece com: c4duceus init-scope && c4duceus scan <alvo> --scope scope.yaml"
+echo "Comece com: c4duceus --host <alvo> --i-have-authorization"

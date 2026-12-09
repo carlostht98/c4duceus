@@ -53,15 +53,32 @@ class Scope:
         return s
 
     @classmethod
-    def single_target(cls, target: str) -> "Scope":
+    def from_cli(cls, targets: list[str], excludes: list[str] | None = None) -> "Scope":
+        """Monta o escopo em memória a partir de --host/--exclude (sem arquivo YAML)."""
         s = cls()
-        kind, value = classify_target(target)
-        if kind == "domain":
-            s.domains = [value]
-        else:
-            s.networks = [value]
+        for t in targets:
+            kind, value = classify_target(t)
+            (s.domains if kind == "domain" else s.networks).append(value)
+        for t in excludes or []:
+            kind, value = classify_target(t)
+            (s.exclude_domains if kind == "domain" else s.exclude_networks).append(value)
+        if not s.domains and not s.networks:
+            raise ScopeError("nenhum alvo informado")
         s._check_size(MAX_HOSTS_WITHOUT_SCOPE_FILE)
         return s
+
+    @classmethod
+    def single_target(cls, target: str) -> "Scope":
+        return cls.from_cli([target])
+
+    def contains_target(self, target: str) -> bool:
+        """O alvo pedido está inteiramente dentro do escopo (e fora das exclusões)?"""
+        kind, value = classify_target(target)
+        if kind == "domain":
+            return self.host_in_scope(value, resolve(value))
+        inside = any(value.subnet_of(n) for n in self.networks if n.version == value.version)
+        excluded = any(value.subnet_of(n) for n in self.exclude_networks if n.version == value.version)
+        return inside and not excluded
 
     def _check_size(self, limit: int) -> None:
         total = sum(n.num_addresses for n in self.networks)

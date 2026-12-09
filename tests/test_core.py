@@ -59,8 +59,9 @@ def test_classify():
         classify_target("localhost")
 
 
-def test_cli_requires_authorization():
-    assert main(["scan", "10.0.0.1"]) == 2
+def test_cli_requires_authorization(monkeypatch):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    assert main(["scan", "10.0.0.1"]) == 3
 
 
 def test_cli_rejects_out_of_scope(tmp_path):
@@ -85,3 +86,26 @@ def test_parse_nmap():
 def test_cpe23():
     assert _cpe23("cpe:/a:apache:http_server:2.4.49", None) == "cpe:2.3:a:apache:http_server:2.4.49"
     assert _cpe23("cpe:/a:openbsd:openssh", "8.2p1 Ubuntu") == "cpe:2.3:a:openbsd:openssh:8.2p1"
+
+
+def test_cli_scope_from_args():
+    s = Scope.from_cli(["acme.com", "10.0.0.0/30"], ["pay.acme.com", "10.0.0.2"])
+    assert s.contains_target("10.0.0.1")
+    assert not s.contains_target("10.0.0.2")
+    assert not s.host_in_scope("pay.acme.com")
+    with pytest.raises(ScopeError):
+        Scope.from_cli(["10.0.0.0/16"])
+
+
+def test_cli_host_shortcut_needs_confirmation(monkeypatch):
+    # sem TTY e sem --i-have-authorization, não roda
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    assert main(["--host", "10.0.0.1"]) == 3
+
+
+def test_cli_target_in_exclude_rejected():
+    assert main(["--host", "10.0.0.2", "--exclude", "10.0.0.2", "--i-have-authorization"]) == 2
+
+
+def test_cli_no_target():
+    assert main(["scan"]) == 2

@@ -30,30 +30,36 @@ class PassiveRecon(Module):
     optional_tools = ("whois", "subfinder", "amass")
 
     def run(self, ctx: Context) -> None:
-        kind, value = classify_target(ctx.target)
-        out: dict = {}
-        if kind == "network":
+        results: dict = {}
+        targets = ctx.options.get("targets") or [ctx.target]
+        if any(classify_target(t)[0] == "network" for t in targets):
             for ip in ctx.scope.ip_targets()[:256]:
                 ctx.add_host(ip, [ip], source="scope")
-            if not ctx.options.get("offline"):
-                out["rdap"] = self._rdap("ip", str(value.network_address))
-            ctx.data[self.name] = out
-            return
+        for t in targets:
+            kind, value = classify_target(t)
+            if kind == "network":
+                if not ctx.options.get("offline"):
+                    results[t] = {"rdap": self._rdap("ip", str(value.network_address))}
+            else:
+                results[t] = self._domain(ctx, value)
+        ctx.data[self.name] = results
 
-        domain = value
+    def _domain(self, ctx: Context, domain: str) -> dict:
+        out: dict = {}
         out["whois"] = self._whois(ctx, domain)
         out["dns"] = self._dns_records(domain)
         out["mail_security"] = self._mail_security(ctx, domain, out["dns"])
 
         subs = {domain}
-        subs |= self._crtsh(domain)
+        if not ctx.options.get("offline"):
+            subs |= self._crtsh(domain)
         if have("subfinder"):
             r = run_tool(["subfinder", "-d", domain, "-silent"], timeout=300)
-            ctx.workspace.save_raw(self.name, "subfinder.txt", r.stdout)
+            ctx.workspace.save_raw(self.name, f"subfinder_{domain}.txt", r.stdout)
             subs |= {l.strip().lower() for l in r.stdout.splitlines() if l.strip()}
         if have("amass") and ctx.options.get("profile") == "full":
             r = run_tool(["amass", "enum", "-passive", "-d", domain], timeout=900)
-            ctx.workspace.save_raw(self.name, "amass.txt", r.stdout)
+            ctx.workspace.save_raw(self.name, f"amass_{domain}.txt", r.stdout)
             subs |= {l.strip().lower() for l in r.stdout.splitlines() if l.strip().endswith(domain)}
 
         in_scope, out_scope, unresolved = [], [], []
@@ -64,15 +70,15 @@ class PassiveRecon(Module):
                 continue
             (in_scope if ctx.add_host(s, ips, source="recon") else out_scope).append(s)
         out["subdomains"] = {"in_scope": in_scope, "out_of_scope": out_scope, "unresolved": unresolved}
-        self.log.info("%d subdomínios resolvidos em escopo, %d fora do escopo (ignorados), %d sem DNS",
-                      len(in_scope), len(out_scope), len(unresolved))
-        ctx.data[self.name] = out
+        self.log.info("%s: %d subdomínios em escopo, %d fora do escopo (ignorados), %d sem DNS",
+                      domain, len(in_scope), len(out_scope), len(unresolved))
+        return out
 
     # ------------------------------------------------------------------
     def _whois(self, ctx, domain):
         if have("whois"):
             r = run_tool(["whois", domain], timeout=60)
-            ctx.workspace.save_raw(self.name, "whois.txt", r.stdout)
+            ctx.workspace.save_raw(self.name, f"whois_{domain}.txt", r.stdout)
             keep = ("registrar", "creation date", "expir", "name server", "registrant org", "updated date")
             return {"raw_saved": True,
                     "summary": [l.strip() for l in r.stdout.splitlines()
