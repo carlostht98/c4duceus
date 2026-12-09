@@ -107,6 +107,7 @@ Mais opções do scan: c4duceus scan --help""")
     s.add_argument("--plugins-dir", default="plugins", help="diretório com módulos extras (.py)")
     s.add_argument("-v", "--verbose", action="store_true")
 
+    p._scan_parser = s  # para a ajuda combinada do comando raiz
     sub.add_parser("update", help="atualiza o C4duceus a partir do GitHub (o mesmo que --update)")
     sub.add_parser("modules", help="lista os módulos e fases")
     sub.add_parser("doctor", help="verifica ferramentas externas instaladas")
@@ -257,9 +258,21 @@ def main(argv=None) -> int:
     if "--update" in argv[:1] or argv[:1] == ["update"]:
         from c4duceus.updater import update
         return update()
-    if argv and argv[0] not in COMMANDS and argv[0] not in ("-h", "--help", "--version"):
-        argv.insert(0, "scan")
     parser = build_parser()
+    # Ajuda do comando raiz (ou sem argumentos): como "scan" é o comando padrão, mostramos
+    # TODAS as flags de scan (incluindo --remove) e, no fim, a lista dos outros comandos.
+    if not argv or argv[0] in ("-h", "--help"):
+        parser._scan_parser.prog = "c4duceus"
+        parser._scan_parser.print_help()
+        print("\nOutros comandos:\n"
+              "  c4duceus modules      lista as fases do pipeline\n"
+              "  c4duceus doctor       verifica as ferramentas externas instaladas\n"
+              "  c4duceus init-scope   cria um arquivo de escopo de exemplo\n"
+              "  c4duceus update       atualiza o C4duceus a partir do GitHub (= --update)\n"
+              "  c4duceus --version    mostra a versão")
+        return 0
+    if argv[0] not in COMMANDS and argv[0] not in ("--version",):
+        argv.insert(0, "scan")
     a = parser.parse_args(argv)
     if not a.cmd:
         parser.print_help()
